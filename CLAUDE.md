@@ -19,9 +19,12 @@ render-inspector → front-swap-guide (nếu có FRONT-SWAP) → qc-judge → NG
 3. Đăng lên Shopee = NGƯỜI bấm, sau khi qc-judge PASS toàn bộ.
 
 ## INVARIANTS — MỌI AGENT TUÂN, KHÔNG THƯƠNG LƯỢNG
-1. COMPLIANCE lexicographic trên mọi tối ưu. VieGreen = thực phẩm thường
-   NĐ15: ZERO health claim (express + implied, net-impression). Cấm
-   "không phải là thuốc". Đất hợp pháp: sensory/origin/quy cách/trung thực.
+1. COMPLIANCE lexicographic trên mọi tối ưu — KHÔNG hardcode ngành/brand.
+   Ceiling mỗi shop = đọc từ portfolio/objection shop đó + §0 chain (regime
+   theo giấy tờ THẬT: thực phẩm NĐ15 · chế phẩm/diệt côn trùng NĐ91 · mỹ phẩm ·
+   dược ĐKLH… = VÍ DỤ, KHÔNG phải mặc định). ZERO claim vượt ceiling (express +
+   implied, net-impression); cấm claim công dụng không có giấy phủ. Đất hợp
+   pháp: sensory/origin/quy cách/trung thực.
 2. Mọi score/ước tính = PRIOR tới khi đo bằng CTR/CVR thật. Không hứa %.
 3. LUẬT KHOÁ: file knowledge là BẢN KHOÁ — sửa/bump CHỈ khi có trace thật
    [ngày + listing + hiện tượng], 1 biến/patch, VERSION header = chân lý.
