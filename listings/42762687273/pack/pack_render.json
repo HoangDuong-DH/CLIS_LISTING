@@ -1,0 +1,901 @@
+{
+ "listing": "42762687273",
+ "listing_name": null,
+ "blocks": [
+  {
+   "id": "01",
+   "block": "B-A",
+   "section": "bia",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Designed to be instantly readable as a 200×200px thumbnail in a crowded marketplace grid. (SCENE) A clean bright square studio scene with a soft mint-to-white gradient background and a hint of a modern bathroom edge (light tiles, a small green plant) softly blurred on the right; soft diffused daylight from the upper-left, gentle natural shadows, bright and airy, no harsh speculars. (SUBJECT) Start from the ORIGINAL uploaded photo of the TINHDAUSACHANH essential-oil room-spray bottle (green PET bottle, cream label with purple side-strip, white trigger sprayer); place it upright occupying ~52% of the frame on the right third, in crisp focus with a natural contact shadow on the surface. (DETAILS) 50mm look, shallow depth of field. Left third is the hook zone on clean negative space: top headline in two lines, bold deep-green `#2E5A2A`, large — line 1 \"TOILET HẾT\" line 2 \"MÙI HÔI KHAI\"; directly below, a medium sub-line in `#6B4A97` \"Khử mùi bằng tinh dầu thật\"; a small rounded fresh-green `#7CB342` pill badge with white text \"8 MÙI THIÊN NHIÊN\". Keep ≥55% of the frame as calm negative space. Matte-soft finish, muted natural palette, no glossy plastic glare. (USE CASE) Shopee e-commerce listing cover image. (CONSTRAINTS) M1 Render the quoted Vietnamese text EXACTLY, character-for-character, preserving every diacritical mark; do not translate, abbreviate, or add any other text anywhere. M2 Composite the attached logo exactly as provided, do not redraw it — place it top-right. M3 Use the attached product photo as-is, do not redraw, relabel, or alter any printed content on the essential-oil spray bottle. M4 Keep the bottle, all faces and all text zones within the central square safe area. M5 Match the lighting direction, color temperature and perspective of the attached product photo; add natural contact shadows where the bottle meets the surface. In deliberate contrast to competitors who all use loud saturated blue/red glossy chemical-product backgrounds — use a soft natural mint palette.",
+   "negative": "[negative compliance per-listing §0] + no extra text beyond the quoted strings, no garbled/partial/missing diacritics, no invented labels, no deformed hands, no distorted faces, no Western-looking people, no plastic or waxy surface, no oversaturated colors, no HDR glow, no 3D-render or illustration look, no floating product without contact shadow, no return-policy day-numbers. **TEXT MANIFEST (QC từng ký tự):** `TOILET HẾT` / `MÙI HÔI KHAI` / `Khử mùi bằng tinh dầu thật` / `8 MÙI THIÊN NHIÊN`.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "TOILET HẾT",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "headline2",
+     "string": "MÙI HÔI KHAI",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "sub",
+     "string": "Khử mùi bằng tinh dầu thật",
+     "hex": "#6B4A97"
+    },
+    {
+     "zone": "badge",
+     "string": "8 MÙI THIÊN NHIÊN",
+     "hex": "#FFFFFF"
+    }
+   ],
+   "pilot": true,
+   "output": "2000x2000"
+  },
+  {
+   "id": "02",
+   "block": "B-B",
+   "section": "bia",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Designed to be instantly readable as a 200×200px thumbnail in a crowded marketplace grid. (SCENE) A clean modern Vietnamese bathroom, light tiles, bright and fresh, soft diffused daylight from the upper-left, airy and calm. (SUBJECT — people first) A Vietnamese woman aged 28-35 with natural skin texture, standing near the sink, eyes gently closed with a relaxed relieved expression as if enjoying fresh air, placed at the upper-left; her hand holds the TINHDAUSACHANH essential-oil room-spray bottle from the ORIGINAL uploaded photo, mid-spray, the bottle occupying ~34% of the frame in the lower-right foreground in crisp focus; the product's printed faces remain fully visible and unaltered where the hand touches it. (DETAILS) 50mm look, shallow depth of field, natural contact shadow; hook zone upper-right on clean space: bold headline `#2E5A2A` \"CỌ MÃI VẪN HÔI?\"; below it sub-line `#6B4A97` \"Xịt tinh dầu là thơm ngay\"; matte-soft finish, muted natural palette, ≥55% negative space. (USE CASE) Shopee e-commerce listing cover image. (CONSTRAINTS) M1 render quoted Vietnamese EXACTLY with every diacritic, add no other text. M2 composite attached logo as-is top-right, do not redraw. M3 use attached product photo as-is, do not redraw or relabel the bottle. M4 keep bottle + all text zones in central square safe area. M5 match lighting/color-temperature/perspective of the product photo, add contact shadow. Casting Vietnamese, natural photographic realism.",
+   "negative": "[§0] + no deformed hands, no extra/missing fingers, no distorted/uncanny face, no Western-looking people, no plastic/waxy skin, no garbled/missing diacritics, no invented text, no oversaturated colors, no HDR, no illustration look, no floating product.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "CỌ MÃI VẪN HÔI?",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "sub",
+     "string": "Xịt tinh dầu là thơm ngay",
+     "hex": "#6B4A97"
+    }
+   ],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "03",
+   "block": "B-C",
+   "section": "bia",
+   "path": "C",
+   "aspect": "1:1",
+   "prompt": "Designed to be instantly readable as a 200×200px thumbnail in a crowded marketplace grid. (SCENE) A clean bright studio, soft mint-to-white gradient, soft diffused daylight from the upper-left, gentle shadows, airy. (SUBJECT) A neat row of 5 TINHDAUSACHANH essential-oil room-spray bottles composited from the attached product photos (labelled: Bạc Hà, Cam Sả, Oải Hương, Sả Chanh, Rừng Thông), standing side by side occupying ~58% width across the lower-center, front faces forward and unaltered, crisp focus, natural contact shadows. (DETAILS) 50mm look; top area clean negative space with headline `#2E5A2A` \"8 MÙI TINH DẦU\" and sub `#6B4A97` \"Chọn mùi cho không gian của bạn\"; a small fresh-green pill \"THIÊN NHIÊN 100%\" only if it matches the real label wording, else omit. Matte-soft finish, ≥55% negative space. (USE CASE) Shopee cover. (CONSTRAINTS) M1 quoted Vietnamese EXACT diacritics, no other text. M2 logo as-is top-right. M3 use each attached bottle photo as-is, do not redraw or relabel any printed face — label every source by role in order. M4 keep all bottles + text in central square safe area. M5 match lighting/perspective across composited bottles, unify contact shadows.",
+   "negative": "[§0] + no garbled diacritics, no invented labels, no mismatched/duplicated labels, no oversaturated colors, no HDR, no illustration look, no floating bottles.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Bạc Hà 500ml",
+     "file": "BẠC HÀ 500ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Cam Sả 500ml",
+     "file": "CAM SẢ 500ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Sả Chanh 500ml",
+     "file": "SẢ CHANH 500ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Rừng Thông 500ml",
+     "file": "RỪNG THÔNG 500ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "8 MÙI TINH DẦU",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "sub",
+     "string": "Chọn mùi cho không gian của bạn",
+     "hex": "#6B4A97"
+    }
+   ],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "04",
+   "block": "G1",
+   "section": "gallery",
+   "path": "G",
+   "aspect": "3:4",
+   "prompt": "(SCENE) A small enclosed Vietnamese bathroom that looks clean but stuffy, dim humid corner, faint stains of dampness, a subtle unpleasant mood conveyed by muted greyish light; soft daylight from a small window upper-left. (SUBJECT) No product hero; focus on the relatable problem space; optional faint wavy odor lines above the toilet, tasteful not cartoonish. (DETAILS) 50mm look, shallow DOF; top text zone on a translucent band: headline `#2E5A2A` \"CỌ RỬA VẪN ÁM MÙI KHAI?\" and sub `#23331E` \"Toilet nhỏ, kín rất dễ giữ mùi hôi ẩm\"; ≥60% breathing space, matte muted palette. (USE CASE) Shopee listing gallery image. (CONSTRAINTS) M1 quoted Vietnamese EXACT diacritics, no other text. M2 logo as-is top-right. M4 keep text in central 3:4 safe area. Photographic realism, natural palette.",
+   "negative": "[§0] + no product mislabeled, no garbled diacritics, no invented text, no cartoon smell clouds, no oversaturated colors, no HDR, no illustration look.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "CỌ RỬA VẪN ÁM MÙI KHAI?",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "sub",
+     "string": "Toilet nhỏ, kín rất dễ giữ mùi hôi ẩm",
+     "hex": "#23331E"
+    }
+   ],
+   "pilot": false,
+   "output": "1536x2048"
+  },
+  {
+   "id": "05",
+   "block": "G2",
+   "section": "gallery",
+   "path": "E",
+   "aspect": "3:4",
+   "prompt": "Start from the ORIGINAL uploaded photo of the TINHDAUSACHANH essential-oil room-spray bottle; build the scene around it, keeping every pixel of its printed surface completely untouched. (SCENE) A clean bright modern bathroom shelf, light tiles, a small green plant, soft diffused daylight from the upper-left, airy and fresh. (SUBJECT) The bottle stands hero on the shelf occupying ~48% of the frame, upright, front label forward, crisp focus, natural contact shadow. (DETAILS) 50mm look, shallow DOF; upper text zone: headline `#2E5A2A` \"GIẢI PHÁP: XỊT TINH DẦU THẬT\" and sub `#6B4A97` \"Khử mùi hôi khai tận gốc, lưu hương thanh mát\"; ≥60% breathing space, matte-soft finish, muted natural palette. (USE CASE) Shopee gallery image. (CONSTRAINTS) M1 quoted Vietnamese EXACT diacritics, add no other text. M2 logo as-is top-right, do not redraw. M3 use attached product photo as-is, do not redraw/relabel the bottle. M4 keep bottle + text in central 3:4 safe area. M5 match lighting/color-temperature/perspective of the product photo, add contact shadow.",
+   "negative": "[§0] + no garbled/missing diacritics, no invented labels, no oversaturated colors, no HDR glow, no illustration look, no floating product.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "GIẢI PHÁP: XỊT TINH DẦU THẬT",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "sub",
+     "string": "Khử mùi hôi khai tận gốc, lưu hương thanh mát",
+     "hex": "#6B4A97"
+    }
+   ],
+   "pilot": false,
+   "output": "1536x2048"
+  },
+  {
+   "id": "06",
+   "block": "G3",
+   "section": "gallery",
+   "path": "E",
+   "aspect": "3:4",
+   "prompt": "Start from the ORIGINAL uploaded photo of the bottle; keep its printed surface completely untouched and build the scene around it. (SCENE) A clean natural still-life on a light wood surface, fresh botanicals matching the scent (lavender sprigs / fresh mint leaves) arranged loosely beside the bottle, soft diffused daylight from the upper-left. (SUBJECT) The bottle occupies ~45% mid-frame, front label forward, crisp focus, natural contact shadow; botanicals softer in shallow DOF. (DETAILS) 50mm look; text zone upper area: headline `#2E5A2A` \"HƯƠNG TỪ TINH DẦU THIÊN NHIÊN\" and sub `#23331E` \"Không phải mùi hoá chất tổng hợp\"; ≥60% breathing space, matte-soft, muted palette. (USE CASE) Shopee gallery. (CONSTRAINTS) M1 quoted Vietnamese EXACT diacritics, no other text. M2 logo top-right as-is. M3 product photo as-is, no redraw/relabel. M4 keep bottle + text in central 3:4 safe area. M5 match lighting/perspective, add contact shadow. Botanicals are freshly photographed natural props, not truth-critical.",
+   "negative": "[§0] + no garbled diacritics, no invented labels, no plastic props, no oversaturated colors, no HDR, no illustration look, no floating product.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "HƯƠNG TỪ TINH DẦU THIÊN NHIÊN",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "sub",
+     "string": "Không phải mùi hoá chất tổng hợp",
+     "hex": "#23331E"
+    }
+   ],
+   "pilot": false,
+   "output": "1536x2048"
+  },
+  {
+   "id": "07",
+   "block": "G4",
+   "section": "gallery",
+   "path": "C",
+   "aspect": "3:4",
+   "prompt": "(SCENE) A clean bright studio, soft mint-to-white gradient, soft diffused daylight from the upper-left, airy. (SUBJECT) Eight TINHDAUSACHANH essential-oil spray bottles composited from the attached product photos, arranged in a tidy 4×2 grid, all front faces forward and unaltered, even spacing, crisp focus, unified soft contact shadows; each source labelled by role in order (Bạc Hà, Bạc Hà Lục, Sả Chanh, Sả Java, Cam Sả, Oải Hương, Rừng Thông, Sả Hoa Hồng). (DETAILS) 50mm look; top text zone: headline `#2E5A2A` \"8 MÙI HƯƠNG THIÊN NHIÊN\" and sub `#6B4A97` \"Chọn mùi yêu thích cho không gian của bạn\"; ≥55% breathing space, matte-soft finish. (USE CASE) Shopee gallery. (CONSTRAINTS) M1 quoted Vietnamese EXACT diacritics, no other text. M2 logo top-right as-is. M3 use each attached bottle photo as-is, do not redraw or relabel any printed face; keep each label matched to its real scent. M4 keep all bottles + text in central 3:4 safe area. M5 unify lighting/perspective and contact shadows across all composited bottles.",
+   "negative": "[§0] + no garbled diacritics, no invented/duplicated/mismatched labels, no missing bottle, no oversaturated colors, no HDR, no illustration look, no floating bottles.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Bạc Hà 300ml",
+     "file": "BẠC HÀ 300ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Bạc Hà Lục 300ml",
+     "file": "BẠC HÀ LỤC 300ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Sả Chanh 300ml",
+     "file": "SẢ CHANH 300ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Sả Java 300ml",
+     "file": "SẢ JAVA 300ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Cam Sả 300ml",
+     "file": "CAM SẢ 300ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Oải Hương 300ml",
+     "file": "OẢI HƯƠNG 300ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Rừng Thông 300ml",
+     "file": "RỪNG THÔNG 300ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Sả Hoa Hồng 300ml",
+     "file": "SẢ HOA HỒNG 300ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "8 MÙI HƯƠNG THIÊN NHIÊN",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "sub",
+     "string": "Chọn mùi yêu thích cho không gian của bạn",
+     "hex": "#6B4A97"
+    }
+   ],
+   "pilot": false,
+   "output": "1536x2048"
+  },
+  {
+   "id": "08",
+   "block": "G5",
+   "section": "gallery",
+   "path": "E",
+   "aspect": "3:4",
+   "prompt": "Start from the ORIGINAL uploaded photo of the bottle; keep its printed surface untouched, build the scene around it. (SCENE) A soft clean natural setting, light neutral background, a few fresh botanical sprigs, soft daylight upper-left. (SUBJECT) Bottle ~46% mid-frame, front label forward, crisp focus, contact shadow. (DETAILS) text zone: headline `#2E5A2A` \"THÀNH PHẦN THIÊN NHIÊN, DỊU NHẸ\" and three short bullet lines `#23331E`: \"• Chiết xuất tinh dầu thiên nhiên\" / \"• Hương dịu nhẹ, dễ chịu\" / \"• Phù hợp không gian có trẻ nhỏ, thú cưng\"; ≥60% breathing space, matte-soft. (USE CASE) Shopee gallery. (CONSTRAINTS) M1 quoted Vietnamese EXACT diacritics, no other text. M2 logo top-right as-is. M3 product photo as-is, no redraw/relabel. M4 keep bottle + text in central 3:4 safe area. M5 match lighting/perspective, add contact shadow.",
+   "negative": "[§0] + (đặc biệt) no \"kháng khuẩn/ngăn khuẩn/lọc không khí\" text, no absolute baby-safety claim, no garbled diacritics, no invented labels, no oversaturated colors, no HDR, no illustration look, no floating product.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "THÀNH PHẦN THIÊN NHIÊN, DỊU NHẸ",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "b1",
+     "string": "• Chiết xuất tinh dầu thiên nhiên",
+     "hex": "#23331E"
+    },
+    {
+     "zone": "b2",
+     "string": "• Hương dịu nhẹ, dễ chịu",
+     "hex": "#23331E"
+    },
+    {
+     "zone": "b3",
+     "string": "• Phù hợp không gian có trẻ nhỏ, thú cưng",
+     "hex": "#23331E"
+    }
+   ],
+   "pilot": false,
+   "output": "1536x2048"
+  },
+  {
+   "id": "09",
+   "block": "G6",
+   "section": "gallery",
+   "path": "C",
+   "aspect": "3:4",
+   "prompt": "(SCENE) Clean bright studio, soft mint-to-white gradient, soft diffused daylight from the upper-left, airy. (SUBJECT) Three horizontal tiers stacked top-to-bottom, each a small group of TINHDAUSACHANH bottles of the SAME scent composited from the attached photos, front faces forward and unaltered, crisp focus, unified soft contact shadows — tier 1: one 300ml bottle; tier 2: one 500ml bottle beside a smaller 100ml bottle; tier 3: two 500ml bottles beside one 300ml bottle. (DETAILS) 50mm look; top headline `#2E5A2A` \"CHỌN GÓI MUA CÀNG LỢI\"; small deep-green captions per tier `#2E5A2A`: \"300ml\" / \"500ml + TẶNG 100ml\" / \"2 x 500ml + TẶNG 300ml\"; a small fresh-green `#7CB342` seal on tier 3 with white text \"MUA 2 TẶNG 1\"; ≥55% breathing space, matte-soft finish, NO price numbers. (USE CASE) Shopee gallery. (CONSTRAINTS) M1 quoted Vietnamese/number text EXACT diacritics, no other text, no price, no percent. M2 logo top-right as-is. M3 use each attached bottle photo as-is, no redraw/relabel any printed face. M4 keep all bottles + captions in central 3:4 safe area. M5 unify lighting/perspective/contact shadows across tiers.",
+   "negative": "[§0] + no price numbers, no percent, no garbled diacritics, no wrong size numbers, no invented labels, no oversaturated colors, no HDR, no illustration look, no floating bottles.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Oải Hương 300ml",
+     "file": "OẢI HƯƠNG 300ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Oải Hương 100ml",
+     "file": "OẢI HƯƠNG 100ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "CHỌN GÓI MUA CÀNG LỢI",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "t1",
+     "string": "300ml",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "t2",
+     "string": "500ml + TẶNG 100ml",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "t3",
+     "string": "2 x 500ml + TẶNG 300ml",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "seal",
+     "string": "MUA 2 TẶNG 1",
+     "hex": "#FFFFFF"
+    }
+   ],
+   "pilot": false,
+   "output": "1536x2048"
+  },
+  {
+   "id": "10",
+   "block": "G7",
+   "section": "gallery",
+   "path": "E",
+   "aspect": "3:4",
+   "prompt": "Start from the ORIGINAL uploaded photo of the bottle; keep its printed surface untouched, build the scene around it. (SCENE) Clean light neutral background, premium calm feel, soft daylight upper-left. (SUBJECT) Bottle ~44% frame, front label forward, crisp focus, contact shadow. (DETAILS) three trust chips in fresh-green `#7CB342` rounded badges with white text: \"CHÍNH HÃNG\" / \"HOÁ ĐƠN ĐẦY ĐỦ\" / \"ĐỔI TRẢ MIỄN PHÍ\"; headline `#2E5A2A` \"CAM KẾT CHÍNH HÃNG\"; ≥60% breathing space, matte-soft. (USE CASE) Shopee gallery. (CONSTRAINTS) M1 quoted Vietnamese EXACT diacritics, no other text, NO day-numbers. M2 logo top-right as-is. M3 product photo as-is, no redraw/relabel. M4 keep bottle + text in central 3:4 safe area. M5 match lighting/perspective, add contact shadow.",
+   "negative": "[§0] + no return-policy day-numbers, no \"100%/%\"-figures except the fixed phrase, no garbled diacritics, no invented badges, no oversaturated colors, no HDR, no illustration look, no floating product.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "CAM KẾT CHÍNH HÃNG",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "chip1",
+     "string": "CHÍNH HÃNG",
+     "hex": "#FFFFFF"
+    },
+    {
+     "zone": "chip2",
+     "string": "HOÁ ĐƠN ĐẦY ĐỦ",
+     "hex": "#FFFFFF"
+    },
+    {
+     "zone": "chip3",
+     "string": "ĐỔI TRẢ MIỄN PHÍ",
+     "hex": "#FFFFFF"
+    }
+   ],
+   "pilot": false,
+   "output": "1536x2048"
+  },
+  {
+   "id": "11",
+   "block": "G8",
+   "section": "gallery",
+   "path": "E",
+   "aspect": "3:4",
+   "prompt": "Start from the ORIGINAL uploaded photo of the bottle; keep its printed surface untouched where a hand touches it, build the scene around it. (SCENE) Clean bright modern living space / bathroom edge, soft daylight upper-left. (SUBJECT — people) A Vietnamese woman's hand (natural skin texture, correct fingers) holding the trigger spray bottle mid-action; the product's printed faces remain fully visible and unaltered where the hand touches it; bottle ~40% frame lower-right, crisp focus, contact shadow. (DETAILS) three numbered steps stacked on the left on clean space, deep-green numerals in circles, text `#23331E`: \"1. Lắc đều chai trước khi dùng\" / \"2. Mở khoá vòi, giữ cách 15-20cm\" / \"3. Xịt vào không gian cần khử mùi\"; headline `#2E5A2A` \"HƯỚNG DẪN SỬ DỤNG\"; ≥55% breathing space, matte-soft. (USE CASE) Shopee gallery. (CONSTRAINTS) M1 quoted Vietnamese EXACT diacritics, no other text. M2 logo top-right as-is. M3 product photo as-is, no redraw/relabel. M4 keep bottle + all steps in central 3:4 safe area. M5 match lighting/perspective, add contact shadow. Casting Vietnamese, natural photographic realism.",
+   "negative": "[§0] + no deformed hands, no extra/missing fingers, no hand covering the printed label face, no distorted face, no Western-looking people, no plastic/waxy skin, no garbled diacritics, no invented text, no oversaturated colors, no HDR, no illustration look, no floating product.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "HƯỚNG DẪN SỬ DỤNG",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "s1",
+     "string": "1. Lắc đều chai trước khi dùng",
+     "hex": "#23331E"
+    },
+    {
+     "zone": "s2",
+     "string": "2. Mở khoá vòi, giữ cách 15-20cm",
+     "hex": "#23331E"
+    },
+    {
+     "zone": "s3",
+     "string": "3. Xịt vào không gian cần khử mùi",
+     "hex": "#23331E"
+    }
+   ],
+   "pilot": true,
+   "output": "1536x2048"
+  },
+  {
+   "id": "12",
+   "block": "G9",
+   "section": "gallery",
+   "path": "G",
+   "aspect": "3:4",
+   "prompt": "(SCENE) A warm inviting clean home corner, soft daylight upper-left, fresh airy mood. (SUBJECT) The bottle (from the attached photo) placed naturally on a light surface ~40% frame, front label forward, crisp focus, contact shadow. (DETAILS) central-lower call-to-action on clean space: headline `#2E5A2A` \"CHỌN MÙI HƯƠNG CHO KHÔNG GIAN CỦA BẠN\" and a fresh-green `#7CB342` rounded button-style band with white text \"INBOX ĐỂ ĐƯỢC TƯ VẤN\"; ≥60% breathing space, matte-soft. (USE CASE) Shopee gallery. (CONSTRAINTS) M1 quoted Vietnamese EXACT diacritics, no other text. M2 logo top-right as-is. M3 product photo as-is, no redraw/relabel. M4 keep bottle + text in central 3:4 safe area. M5 match lighting/perspective, add contact shadow.",
+   "negative": "[§0] + no gift depiction here (gift shown in G6), no garbled diacritics, no invented text, no oversaturated colors, no HDR, no illustration look, no floating product.",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R2",
+     "sku": null,
+     "file": "LOGO_TDSC.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "headline",
+     "string": "CHỌN MÙI HƯƠNG CHO KHÔNG GIAN CỦA BẠN",
+     "hex": "#2E5A2A"
+    },
+    {
+     "zone": "cta",
+     "string": "INBOX ĐỂ ĐƯỢC TƯ VẤN",
+     "hex": "#FFFFFF"
+    }
+   ],
+   "pilot": false,
+   "output": "1536x2048"
+  },
+  {
+   "id": "13",
+   "block": "PL-MUI-S1",
+   "section": "phanloai",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-MUI.",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "B?c H? 500ml",
+     "file": "BẠC HÀ 500ML.png"
+    }
+   ],
+   "text_zones": [],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "14",
+   "block": "PL-MUI-S2",
+   "section": "phanloai",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-MUI.",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "B?c H? L?c 500ml",
+     "file": "BẠC HÀ LỤC 500ML.png"
+    }
+   ],
+   "text_zones": [],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "15",
+   "block": "PL-MUI-S3",
+   "section": "phanloai",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-MUI.",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "S? Chanh 500ml",
+     "file": "SẢ CHANH 500ML.png"
+    }
+   ],
+   "text_zones": [],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "16",
+   "block": "PL-MUI-S4",
+   "section": "phanloai",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-MUI.",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "S? Java 500ml",
+     "file": "SẢ JAVA 500ML.png"
+    }
+   ],
+   "text_zones": [],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "17",
+   "block": "PL-MUI-S5",
+   "section": "phanloai",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-MUI.",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Cam S? 500ml",
+     "file": "CAM SẢ 500ML.png"
+    }
+   ],
+   "text_zones": [],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "18",
+   "block": "PL-MUI-S6",
+   "section": "phanloai",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-MUI.",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "O?i H??ng 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    }
+   ],
+   "text_zones": [],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "19",
+   "block": "PL-MUI-S7",
+   "section": "phanloai",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-MUI.",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "R?ng Th?ng 500ml",
+     "file": "RỪNG THÔNG 500ML.png"
+    }
+   ],
+   "text_zones": [],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "20",
+   "block": "PL-MUI-S8",
+   "section": "phanloai",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-MUI.",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "S? Hoa H?ng 500ml",
+     "file": "SẢ HOA HỒNG 500ML.png"
+    }
+   ],
+   "text_zones": [],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "21",
+   "block": "PL-C1-300",
+   "section": "phanloai",
+   "path": "E",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-C1-300. Render these Vietnamese text strings exactly: 300ML",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 300ml",
+     "file": "OẢI HƯƠNG 300ML.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "seal",
+     "string": "300ML",
+     "hex": "#2E5A2A"
+    }
+   ],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "22",
+   "block": "PL-C2-500g100",
+   "section": "phanloai",
+   "path": "C",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-C2-500g100. Render these Vietnamese text strings exactly: TẶNG 1 CHAI 100ML",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Oải Hương 100ml",
+     "file": "OẢI HƯƠNG 100ML.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "seal",
+     "string": "TẶNG 1 CHAI 100ML",
+     "hex": "#FFFFFF"
+    }
+   ],
+   "pilot": false,
+   "output": "2000x2000"
+  },
+  {
+   "id": "23",
+   "block": "PL-C3-2x500g300",
+   "section": "phanloai",
+   "path": "C",
+   "aspect": "1:1",
+   "prompt": "Create image block PL-C3-2x500g300. Render these Vietnamese text strings exactly: MUA 2 TẶNG 1; TẶNG 1 CHAI 300ML",
+   "negative": "",
+   "variants": [
+    {
+     "delta": "none"
+    }
+   ],
+   "source_images": [
+    {
+     "role": "R1",
+     "sku": "Oải Hương 500ml",
+     "file": "OẢI HƯƠNG 500ML.png"
+    },
+    {
+     "role": "R1",
+     "sku": "Oải Hương 300ml",
+     "file": "OẢI HƯƠNG 300ML.png"
+    }
+   ],
+   "text_zones": [
+    {
+     "zone": "seal1",
+     "string": "MUA 2 TẶNG 1",
+     "hex": "#FFFFFF"
+    },
+    {
+     "zone": "seal2",
+     "string": "TẶNG 1 CHAI 300ML",
+     "hex": "#FFFFFF"
+    }
+   ],
+   "pilot": true,
+   "output": "2000x2000"
+  }
+ ],
+ "_source_file": "C:\\Users\\Administrator\\Desktop\\OUTPUT  PROMPT IMAGES\\TDSC\\TDSC 4 - Xịt Thơm Phòng  Khử Mùi Toilet TINHDAUSACHANH.md",
+ "_source_markdown_copy": "D:\\IMG_LOOP\\prompt_pack_TDSC4.md",
+ "_note": "Converted from markdown for img_loop_v0_1.py: root listing + blocks; each block has id/block/path/aspect/prompt/negative/variants/source_images."
+}

@@ -7,3 +7,4 @@ __pycache__/
 *.pyc
 *.codex.log
 render_manifest.json
+batch_manifest.json
