@@ -50,6 +50,7 @@ full_prompt="You are producing a Shopee e-commerce product image by compositing.
 PROMPT: ${prompt}${size_line}
 
 HARD REQUIREMENTS:
+- QUALITY: call your image_generation tool at the HIGHEST quality setting available (quality: high / extra — NEVER low or medium), maximum sharpness, fine detail and realistic studio-grade lighting. The result must look like a premium professional e-commerce product photo, crisp at 100% zoom — not a soft, flat, or low-resolution render.
 - Use your image_generation tool to create ONLY the background scene, lighting and any quoted text overlay described in PROMPT.
 - The real product(s) MUST come from the reference image(s) above. Composite each reference product onto the scene so its bottle/box shape, cap/lid, colour and EVERY character of its printed label stay PIXEL-FAITHFUL to the reference. You may cut out the product from its background, scale, position, rotate slightly and add a natural contact shadow to match the scene light — but you must NEVER redraw, repaint, restyle, translate, or invent any product label text, logo or brand name. If the composition needs the same SKU more than once (e.g. a combo), reuse the same reference image.
 - Render every quoted Vietnamese overlay string EXACTLY, character-for-character, preserving all diacritics.
