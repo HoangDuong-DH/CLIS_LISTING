@@ -4,8 +4,8 @@ description: Vận hành render bộ ảnh qua img_loop + chấm PRE-QC. Dùng k
 tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 ---
-1. RENDER: python D:\CLIS_LISTING\tools\img_loop_v0_1.py --pack {pack.json}
-   --src D:\CLIS_LISTING\listings\{id}\raw --out D:\CLIS_LISTING\listings\{id}\out
+1. RENDER: python tools\img_loop_v0_1.py --pack {pack.json}
+   --src listings\{id}\raw --out listings\{id}\out
    — LUÔN --dry-run trước, in kế hoạch, DỪNG chờ người gõ "chạy thật" (GATE
    NGƯỜI #2), rồi chạy thật. Đọc out\run_report.json làm sự thật.
 2. PRE-QC từng ảnh OK: MỞ ảnh out\ CẠNH ảnh raw\ tương ứng, so SIDE-BY-SIDE
