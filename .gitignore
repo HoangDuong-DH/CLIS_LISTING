@@ -6,3 +6,4 @@ _INBOX/
 __pycache__/
 *.pyc
 *.codex.log
+render_manifest.json

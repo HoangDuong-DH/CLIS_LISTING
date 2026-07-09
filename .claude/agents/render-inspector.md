@@ -5,16 +5,15 @@ tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 ---
 Pipeline = NATIVE-COMPOSITE, đọc knowledge\RENDER_PIPELINE_v1.md TRƯỚC.
-1. RENDER:
-   a. Preview: python tools\img_loop_v0_1.py --pack {pack_render.json}
-      --src listings\{id}\raw --out listings\{id}\out --backend-script
-      tools\gpt-image-2-composite --input-flag=--input --dry-run — in kế hoạch
-      (xác nhận "+N input"), DỪNG chờ người gõ "chạy thật" (GATE NGƯỜI #2).
-   b. Chạy thật SONG SONG: python tools\render_farm.py --pack {pack_render.json}
-      --src listings\{id}\raw --out listings\{id}\out --backend-script
-      tools\gpt-image-2-composite --workers 3 [--effort low]. Đọc out\run_report.json
-      làm sự thật; FAIL block nào → chạy lại đúng block đó (--blocks).
-   c. Upscale: python tools\upscale_final.py {id} → final\ (đúng output spec).
+1. RENDER (deterministic factory):
+   a. VALIDATE: python tools\pack_lint.py --pack {pack_render.json} --src listings\{id}\raw
+      — 0 ERR mới chạy tiếp.
+   b. DRY-RUN: python tools\render_farm.py --listing-dir listings\{id} --dry-run — sinh
+      render_manifest.json + planned calls (+N input), DỪNG chờ người gõ "chạy thật" (GATE NGƯỜI #2).
+   c. CHẠY THẬT: python tools\render_farm.py --listing-dir listings\{id} [--effort low] [--kmax 4]
+      — pool ADAPTIVE K + retry/backoff + RESUME (chạy lại lệnh = skip done, làm nốt pending/failed).
+      render_manifest.json = sự thật; task 'failed' → chạy lại lệnh (tự resume). CẤM sửa backend/pack khi farm chạy.
+   d. UPSCALE: python tools\upscale_final.py {id} → final\ (đúng output spec).
 2. PRE-QC từng ảnh trên final\ CẠNH ảnh raw\ tương ứng, so SIDE-BY-SIDE (cấm so
    trí nhớ): [1] chữ overlay từng dấu VN · [2] chai TO đúng % (hero) + nhãn giữ
    (native ~90% = OK theo QUYẾT 2026-07-09; pixel-exact tuyệt đối = front-swap) ·

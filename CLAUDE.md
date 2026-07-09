@@ -12,9 +12,10 @@ Vai bạn: ĐIỀU PHỐI + giữ gate — nghiệp vụ giao cho subagent, khô
 - "front-swap / dán mặt hộp" → agent `front-swap-guide`
 Trình tự chuẩn per listing: auditor(1) → auditor(2) → pack-builder →
 render-inspector → front-swap-guide (nếu có FRONT-SWAP) → qc-judge → NGƯỜI đăng.
-RENDER = pipeline NATIVE-COMPOSITE (knowledge\RENDER_PIPELINE_v1.md): pack có
-source_images → render_farm song song (tools) → upscale_final → PRE-QC → qc-judge.
-Chai/nhãn từ ảnh raw thật qua codex native-edit (ChatGPT sub, no API key).
+RENDER = pipeline NATIVE-COMPOSITE deterministic (knowledge\RENDER_PIPELINE_v1.md):
+pack+source_images → pack_lint (contract) → render_farm --dry-run (manifest) →
+"chạy thật" → render_farm (adaptive K + retry + RESUME) → upscale_final → PRE-QC →
+qc-judge. Chai/nhãn từ ảnh raw THẬT qua codex native-edit (ChatGPT sub, no API key).
 
 ## GATE NGƯỜI (orchestrator PHẢI dừng chờ xác nhận tại đây, không nơi khác)
 1. Verdict phá huỷ / giá / bundle / positioning / tên = NGƯỜI quyết.

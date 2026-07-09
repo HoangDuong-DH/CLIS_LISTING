@@ -12,19 +12,32 @@
   → front-swap dán crop nhãn thật (FRONT_SWAP_SOP v1.1).
 - PRODUCT PROMINENCE: chai phải TO đúng % prompt (hero, legible @200px) — backend ép, tránh SP bé.
 
-## QUY TRÌNH (per listing)
+## QUY TRÌNH (per listing) — DETERMINISTIC RENDER FACTORY
 1. pack-builder: pack.json + **POPULATE source_images** (map source_refs SKU → file raw thật) +
    pack_render.json (1 variant/block cho bộ ảnh chính).
-2. Preview: `python tools/img_loop_v0_1.py --pack {pack_render.json} --src listings/{id}/raw
-   --out listings/{id}/out --backend-script tools/gpt-image-2-composite --input-flag=--input --dry-run`
-   → soát kế hoạch + xác nhận "+N input".
-3. GATE NGƯỜI #2: người xem dry-run → gõ "chạy thật".
-4. RENDER SONG SONG: `python tools/render_farm.py --pack {pack_render.json} --src ...raw
-   --out ...out --backend-script tools/gpt-image-2-composite --workers 3 [--effort low]`
-   (pool K worker + retry/backoff; FAIL block nào → chạy lại đúng block đó).
-5. UPSCALE: `python tools/upscale_final.py {id}` → final/ đúng output spec (2000x2000 / 1536x2048, LANCZOS).
-6. PRE-QC (render-inspector): so final/ vs raw/ — chai TO? nhãn giữ (~90% OK)? chữ đủ dấu? craft? compliance NĐ.
-7. qc-judge (Pass 4) trên final/ → NGƯỜI đăng.
+2. VALIDATE CONTRACT: `python tools/pack_lint.py --pack {pack_render.json} --src listings/{id}/raw`
+   — 0 ERR mới đi tiếp (source_images resolve, prompt≠rỗng, aspect/output hợp lệ).
+3. DRY-RUN (0 render): `python tools/render_farm.py --listing-dir listings/{id} --dry-run`
+   → sinh render_manifest.json (task_id/prompt_hash/source_hash/status) + in planned backend calls (+N input).
+4. GATE NGƯỜI #2: người xem dry-run → gõ "chạy thật".
+5. RENDER THẬT (adaptive + resumable): `python tools/render_farm.py --listing-dir listings/{id}
+   [--effort low] [--kmax 4]` → pool ADAPTIVE K (probe kstart..kmax, backoff khi capacity), retry,
+   ghi manifest, SKIP done, KHÔNG overwrite. Crash/mất mạng → chạy lại lệnh = RESUME. Đổi ảnh raw →
+   source_hash đổi → tự re-render đúng task.
+6. UPSCALE: `python tools/upscale_final.py {id}` → final/ đúng output spec (2000x2000 / 1536x2048, LANCZOS).
+7. PRE-QC (render-inspector) contact-sheet side-by-side raw. 8. qc-judge (Pass 4) trên final/. 9. NGƯỜI đăng.
+
+## CONTRACT + MANIFEST (điều kiện production)
+- Pack contract (pack_lint): mỗi block có id · prompt≠rỗng · aspect∈{1:1,3:4,4:3} · output WxH ·
+  source_images (file tồn tại trong raw; RỖNG = WARN vì composite sẽ bịa nhãn) · variants list.
+- Manifest render_manifest.json: per-task {task_id, listing_id, pack_path, prompt_hash, source_hash,
+  output_path, status pending/running/done/failed, retry_count, error, backend}. Nguồn RESUME + chống
+  overwrite/mất ảnh + tự phát hiện ảnh raw đổi (source_hash) để re-render.
+- Đa-listing: `python tools/render_farm.py --jobs jobs.json` (jobs.json = list listing-dir) — 1 queue nuốt nhiều listing.
+
+## ADAPTIVE CONCURRENCY (không hardcode K)
+- kstart=2, kmin=1, kmax=4 = PRIOR. Governor: +1 K sau streak success; -1 K + backoff (60/180/300s)
+  khi "at capacity". Ceiling K quan sát = TRẦN THẬT account/backend/ngày. Mọi K trước khi đo = PRIOR, không chân lý.
 
 ## GIỚI HẠN / GATE
 - **Trần tốc độ = rate-limit ChatGPT sub.** workers cao quá → "model at capacity" hàng loạt → retry vô ích.
