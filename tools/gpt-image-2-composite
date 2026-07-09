@@ -45,35 +45,37 @@ if [[ ${#names[@]} -gt 0 ]]; then
 REFERENCE PRODUCT IMAGES in your working dir (real product, source of truth): ${names[*]}"
 fi
 
-full_prompt="You are producing a Shopee e-commerce product image by compositing.${ref_line}
+full_prompt="You are producing a premium Shopee e-commerce product image with native image generation.${ref_line}
 
 PROMPT: ${prompt}${size_line}
 
 HARD REQUIREMENTS:
-- QUALITY: call your image_generation tool at the HIGHEST quality setting available (quality: high / extra — NEVER low or medium), maximum sharpness, fine detail and realistic studio-grade lighting. The result must look like a premium professional e-commerce product photo, crisp at 100% zoom — not a soft, flat, or low-resolution render.
-- Use your image_generation tool to create ONLY the background scene, lighting and any quoted text overlay described in PROMPT.
-- The real product(s) MUST come from the reference image(s) above. Composite each reference product onto the scene so its bottle/box shape, cap/lid, colour and EVERY character of its printed label stay PIXEL-FAITHFUL to the reference. You may cut out the product from its background, scale, position, rotate slightly and add a natural contact shadow to match the scene light — but you must NEVER redraw, repaint, restyle, translate, or invent any product label text, logo or brand name. If the composition needs the same SKU more than once (e.g. a combo), reuse the same reference image.
+- Use your built-in image_gen tool in NATIVE image-edit mode, passing the reference product image(s) above as the input image(s) — exactly like generating an image inside ChatGPT after uploading a product photo. Render the ENTIRE final image (product + background scene + all text overlay) in ONE native image_gen pass at the highest fidelity / quality the tool offers: premium, crisp, sharp, professional product-photography look, realistic studio lighting.
+- DO NOT composite, paste or overlay with code (no PowerShell, no PIL / System.Drawing, no local image libraries, no chroma-key trick). Let image_gen itself produce the whole cohesive image so the product sits naturally in the scene with correct perspective, reflections and shadow — not a flat cut-out.
+- Keep the product from the reference image(s) FAITHFUL: same bottle/box shape, same cap/lid colour, same product colour, same label layout, brand and wording. Do NOT invent a different brand, restyle the label, or change the product colour. Reproduce the label as closely to the reference as the model allows; if the composition needs the same SKU more than once (combo), reuse the same reference.
 - Render every quoted Vietnamese overlay string EXACTLY, character-for-character, preserving all diacritics.
-- Flatten and save the final PNG as out.png in your working directory (relative path out.png). Reply with only the filename.
-- If your tools genuinely cannot composite an input image, reply exactly 'NO_COMPOSITE_SUPPORT' and stop."
+- Save the final PNG as out.png in your working directory (relative path out.png). Reply with only the filename."
 
-if ! codex exec --skip-git-repo-check -s workspace-write -C "$cw" "$full_prompt" </dev/null >"$log" 2>&1; then
-  echo "gpt-image-2-composite: codex exec failed. Last 30 log lines:" >&2
-  tail -n 30 "$log" >&2
-  echo "(full log: $log)" >&2
-  exit 1
-fi
-
-img="$work/out.png"
-if [[ ! -f "$img" ]]; then
-  img="$(ls -t "$work"/*.png 2>/dev/null | grep -v -E '/prod[0-9]+\.png$' | head -n 1 || true)"
-fi
+img=""
+for attempt in 1 2 3 4; do
+  rm -f "$work/out.png"
+  codex exec --skip-git-repo-check -s workspace-write -C "$cw" "$full_prompt" </dev/null >"$log" 2>&1 || true
+  cand="$work/out.png"
+  [[ -f "$cand" ]] || cand="$(ls -t "$work"/*.png 2>/dev/null | grep -v -E '/prod[0-9]+\.png$' | head -n 1 || true)"
+  if [[ -n "$cand" && -f "$cand" ]]; then img="$cand"; break; fi
+  if grep -qiE 'at capacity|rate.?limit|overloaded|try again|temporarily|timed out' "$log" 2>/dev/null && [[ $attempt -lt 4 ]]; then
+    echo "gpt-image-2-composite: attempt $attempt transient (capacity), backoff $((attempt*20))s..." >&2
+    sleep $((attempt*20)); continue
+  fi
+  break
+done
 if [[ -z "$img" || ! -f "$img" ]]; then
-  echo "gpt-image-2-composite: no output PNG produced. Last 30 log lines:" >&2
+  echo "gpt-image-2-composite: no output PNG after retries. Last 30 log lines:" >&2
   tail -n 30 "$log" >&2
   exit 1
 fi
 
 cp "$img" "$out"
+if [[ -n "${GIMG_KEEPLOG:-}" ]]; then cp "$log" "${out%.png}.codex.log" 2>/dev/null || true; fi
 rm -rf "$work" "$log" 2>/dev/null || true
 echo "$out"
