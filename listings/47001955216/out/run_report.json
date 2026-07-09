@@ -1,0 +1,42 @@
+{
+ "listing": "47001955216",
+ "renders": [
+  {
+   "block": "06",
+   "delta": 1,
+   "status": "OK",
+   "sec": 95.3,
+   "file": "D:/LISTING AUDIT_FIX/CLIS_LISTING/listings/47001955216/out\\47001955216_06_d1.png",
+   "front_swap": false,
+   "path": "G"
+  },
+  {
+   "block": "06",
+   "delta": 2,
+   "status": "OK",
+   "sec": 162.6,
+   "file": "D:/LISTING AUDIT_FIX/CLIS_LISTING/listings/47001955216/out\\47001955216_06_d2.png",
+   "front_swap": false,
+   "path": "G"
+  },
+  {
+   "block": "12",
+   "delta": 1,
+   "status": "OK",
+   "sec": 162.9,
+   "file": "D:/LISTING AUDIT_FIX/CLIS_LISTING/listings/47001955216/out\\47001955216_12_d1.png",
+   "front_swap": false,
+   "path": "G"
+  },
+  {
+   "block": "12",
+   "delta": 2,
+   "status": "OK",
+   "sec": 87.5,
+   "file": "D:/LISTING AUDIT_FIX/CLIS_LISTING/listings/47001955216/out\\47001955216_12_d2.png",
+   "front_swap": false,
+   "path": "G"
+  }
+ ],
+ "warns": []
+}
