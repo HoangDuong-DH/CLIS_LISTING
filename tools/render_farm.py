@@ -14,7 +14,7 @@
 #
 # Worker CƠ HỌC: chỉ đọc task đã compile -> gọi backend -> lưu ảnh. Không tự hiểu lại pack.
 # reasoning_effort thấp CHỈ ở worker render (env GIMG_EFFORT), KHÔNG cho pack-builder/QC.
-import argparse, hashlib, json, os, subprocess, sys, threading, time
+import argparse, hashlib, json, os, re, subprocess, sys, threading, time
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -23,6 +23,14 @@ except Exception:
 
 SIZE_MAP = {"1:1": "1024x1024", "3:4": "1024x1536", "4:3": "1536x1024"}
 CAP_RE = ("at capacity", "rate limit", "rate-limit", "overloaded", "try again", "temporarily", "timed out", "429")
+
+def to_bash_path(p):
+    """Windows path -> git-bash /drive/ để subprocess bash mở được (né lỗi space/backslash)."""
+    p = os.path.abspath(p)
+    m = re.match(r"^([A-Za-z]):[\\/]?(.*)$", p)
+    if m:
+        return "/" + m.group(1).lower() + "/" + m.group(2).replace("\\", "/")
+    return p.replace("\\", "/")
 _plock = threading.Lock()
 def log(m):
     with _plock:
@@ -139,9 +147,9 @@ def run_one(task, backend, input_flag, retries, gov, man, backoffs):
         man.put(tid, {**_rec(task), "status": "failed", "error": "missing source: " + ",".join(os.path.basename(m) for m in task["missing"])})
         log("  MISSING-SRC   %s" % tid); return "failed"
     man.put(tid, {**_rec(task), "status": "running"})
-    cmd = ["bash", backend, task["prompt"], task["output_path"], "--size", task["size"]]
+    cmd = ["bash", to_bash_path(backend), task["prompt"], to_bash_path(task["output_path"]), "--size", task["size"]]
     for f in task["files"]:
-        cmd += [input_flag, f]
+        cmd += [input_flag, to_bash_path(f)]
     last = ""
     for attempt in range(1, retries + 1):
         gov.acquire()
@@ -229,12 +237,21 @@ def main():
     if a.effort:
         env["GIMG_EFFORT"] = a.effort
     os.environ.update(env)  # subprocess kế thừa
+    # resolve backend-script -> absolute (default tương đối không chạy từ cwd khác harness root)
+    backend = a.backend_script
+    if not os.path.isfile(backend):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cand = os.path.join(root, backend)
+        if os.path.isfile(cand):
+            backend = cand
+    if not os.path.isfile(backend):
+        sys.exit("FAIL: backend-script không tìm thấy: %s" % a.backend_script)
     gov = Governor(a.kstart, a.kmin, a.kmax)
     backoffs = [60, 180, 300, 300]
     t0 = time.time(); results = []
     from concurrent.futures import ThreadPoolExecutor, as_completed
     with ThreadPoolExecutor(max_workers=a.kmax) as ex:
-        futs = {ex.submit(run_one, t, a.backend_script, a.input_flag, a.retries, gov, man, backoffs): t for t in todo}
+        futs = {ex.submit(run_one, t, backend, a.input_flag, a.retries, gov, man, backoffs): t for t in todo}
         for f in as_completed(futs):
             results.append(f.result())
     ok = results.count("done"); nfail = results.count("failed")

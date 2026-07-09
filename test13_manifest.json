@@ -1,0 +1,16 @@
+{
+ "tasks": {
+  "42762687273_13_d1": {
+   "task_id": "42762687273_13_d1",
+   "listing_id": "42762687273",
+   "pack_path": "D:/LISTING AUDIT_FIX/CLIS_LISTING/listings/42762687273\\pack\\pack_render.json",
+   "prompt_hash": "bd5b1635f696",
+   "source_hash": "909c29ea5b92",
+   "output_path": "D:/LISTING AUDIT_FIX/CLIS_LISTING/listings/42762687273\\out\\42762687273_13_d1.png",
+   "backend": "gpt-image-2-composite",
+   "status": "done",
+   "sec": 501.2,
+   "retry_count": 0
+  }
+ }
+}
