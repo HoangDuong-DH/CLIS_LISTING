@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# gpt-image-2-composite v0.1 — SCENE qua codex image_generation + COMPOSITE ảnh
+# sản phẩm THẬT (input) pixel-faithful. Backend cho img_loop (--input-flag "--input").
+# Usage: gpt-image-2-composite "<prompt>" <output.png> [--size WxH] [--input <img>]...
+# Khác wrapper gpt-image-2 gốc: chấp nhận --input để giữ nhãn/chai thật, KHÔNG bịa.
+set -euo pipefail
+
+if [[ $# -lt 2 ]]; then
+  echo "usage: gpt-image-2-composite \"<prompt>\" <output.png> [--size WxH] [--input <img>]..." >&2
+  exit 2
+fi
+prompt="$1"; out="$2"; shift 2
+size=""; inputs=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --size)  size="$2"; shift 2 ;;
+    --input) inputs+=("$2"); shift 2 ;;
+    *) echo "gpt-image-2-composite: unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+command -v codex >/dev/null 2>&1 || { echo "codex CLI not found on PATH." >&2; exit 127; }
+
+out_dir="$(cd "$(dirname "$out")" 2>/dev/null && pwd)" || { echo "out dir missing: $(dirname "$out")" >&2; exit 2; }
+out="$out_dir/$(basename "$out")"
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/gimg-comp.XXXXXX")"
+log="${work}.log"
+
+# Copy input product images into codex workdir với tên ASCII đơn giản (né path Việt/space)
+names=(); i=0
+for ip in "${inputs[@]}"; do
+  i=$((i+1)); bn="prod${i}.png"
+  cp "$ip" "$work/$bn" 2>/dev/null || { echo "gpt-image-2-composite: input khong doc duoc: $ip" >&2; exit 2; }
+  names+=("$bn")
+done
+
+cw="$work"; command -v cygpath >/dev/null 2>&1 && cw="$(cygpath -m "$work")"
+
+size_line=""; [[ -n "$size" ]] && size_line="
+SIZE: ${size}"
+ref_line=""
+if [[ ${#names[@]} -gt 0 ]]; then
+  ref_line="
+REFERENCE PRODUCT IMAGES in your working dir (real product, source of truth): ${names[*]}"
+fi
+
+full_prompt="You are producing a Shopee e-commerce product image by compositing.${ref_line}
+
+PROMPT: ${prompt}${size_line}
+
+HARD REQUIREMENTS:
+- Use your image_generation tool to create ONLY the background scene, lighting and any quoted text overlay described in PROMPT.
+- The real product(s) MUST come from the reference image(s) above. Composite each reference product onto the scene so its bottle/box shape, cap/lid, colour and EVERY character of its printed label stay PIXEL-FAITHFUL to the reference. You may cut out the product from its background, scale, position, rotate slightly and add a natural contact shadow to match the scene light — but you must NEVER redraw, repaint, restyle, translate, or invent any product label text, logo or brand name. If the composition needs the same SKU more than once (e.g. a combo), reuse the same reference image.
+- Render every quoted Vietnamese overlay string EXACTLY, character-for-character, preserving all diacritics.
+- Flatten and save the final PNG as out.png in your working directory (relative path out.png). Reply with only the filename.
+- If your tools genuinely cannot composite an input image, reply exactly 'NO_COMPOSITE_SUPPORT' and stop."
+
+if ! codex exec --skip-git-repo-check -s workspace-write -C "$cw" "$full_prompt" </dev/null >"$log" 2>&1; then
+  echo "gpt-image-2-composite: codex exec failed. Last 30 log lines:" >&2
+  tail -n 30 "$log" >&2
+  echo "(full log: $log)" >&2
+  exit 1
+fi
+
+img="$work/out.png"
+if [[ ! -f "$img" ]]; then
+  img="$(ls -t "$work"/*.png 2>/dev/null | grep -v -E '/prod[0-9]+\.png$' | head -n 1 || true)"
+fi
+if [[ -z "$img" || ! -f "$img" ]]; then
+  echo "gpt-image-2-composite: no output PNG produced. Last 30 log lines:" >&2
+  tail -n 30 "$log" >&2
+  exit 1
+fi
+
+cp "$img" "$out"
+rm -rf "$work" "$log" 2>/dev/null || true
+echo "$out"
