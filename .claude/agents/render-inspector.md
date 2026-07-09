@@ -14,8 +14,9 @@ Pipeline = NATIVE-COMPOSITE, đọc knowledge\RENDER_PIPELINE_v1.md TRƯỚC.
       — pool ADAPTIVE K + retry/backoff + RESUME (chạy lại lệnh = skip done, làm nốt pending/failed).
       render_manifest.json = sự thật; task 'failed' → chạy lại lệnh (tự resume). CẤM sửa backend/pack khi farm chạy.
    d. UPSCALE: python tools\upscale_final.py {id} → final\ (đúng output spec).
-2. PRE-QC từng ảnh trên final\ CẠNH ảnh raw\ tương ứng, so SIDE-BY-SIDE (cấm so
-   trí nhớ): [1] chữ overlay từng dấu VN · [2] chai TO đúng % (hero) + nhãn giữ
+2. PRE-QC: python tools\preqc_sheet.py {id} → preqc\ (sheet RENDER cạnh RAW mỗi block).
+   Mở từng sheet so SIDE-BY-SIDE (cấm so trí nhớ): [1] chữ overlay từng dấu VN ·
+   [2] chai TO đúng % (hero) + nhãn giữ
    (native ~90% = OK theo QUYẾT 2026-07-09; pixel-exact tuyệt đối = front-swap) ·
    [3] người/tay · [4] craft 200px. Block đa-SP nhãn sai nặng = [FALLBACK-COMPOSITE-FRONT].
 3. Bảng verdict: PASS-thô / FRONT-SWAP / RE-RENDER (chỉ lỗi bố cục/người,

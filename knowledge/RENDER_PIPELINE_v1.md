@@ -25,7 +25,8 @@
    ghi manifest, SKIP done, KHÔNG overwrite. Crash/mất mạng → chạy lại lệnh = RESUME. Đổi ảnh raw →
    source_hash đổi → tự re-render đúng task.
 6. UPSCALE: `python tools/upscale_final.py {id}` → final/ đúng output spec (2000x2000 / 1536x2048, LANCZOS).
-7. PRE-QC (render-inspector) contact-sheet side-by-side raw. 8. qc-judge (Pass 4) trên final/. 9. NGƯỜI đăng.
+7. PRE-QC: `python tools/preqc_sheet.py {id}` → preqc/ (contact-sheet RENDER cạnh RAW mỗi block) →
+   render-inspector so side-by-side. 8. qc-judge (Pass 4) trên final/. 9. NGƯỜI đăng.
 
 ## CONTRACT + MANIFEST (điều kiện production)
 - Pack contract (pack_lint): mỗi block có id · prompt≠rỗng · aspect∈{1:1,3:4,4:3} · output WxH ·
