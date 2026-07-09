@@ -10,3 +10,7 @@ thiếu/thừa = khai GATE CUỐI, block HOLD, không generate mù. Xuất
 PROMPT_PACK_{id}.md + .json (schema: path G/E/C, variants delta-list,
 source_images role) vào listings\{id}\pack\. Text = 100% string đã qua
 gate Pass 1/2 — 0 sáng tác. Tuân invariants #1 #5 CLAUDE.md tuyệt đối.
+BẮT BUỘC (pipeline native-composite, xem knowledge\RENDER_PIPELINE_v1.md):
+POPULATE source_images = map mỗi source_refs SKU → file raw thật trong raw\
+(backend cần ảnh raw làm INPUT native-edit); xuất thêm pack_render.json (1
+variant/block) cho bộ ảnh chính. source_images RỖNG = render sẽ bịa nhãn.
