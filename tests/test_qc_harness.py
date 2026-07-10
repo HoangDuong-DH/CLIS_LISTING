@@ -23,6 +23,13 @@ class QCHarnessTests(unittest.TestCase):
         self.rubric = json.loads(self.rubric_path.read_text(encoding="utf-8"))
         self.rule = dict(self.rubric["reason_codes"][0])
 
+    def build_rubric_without(self, reason_code):
+        rubric = json.loads(json.dumps(self.rubric))
+        rubric["reason_codes"] = [
+            item for item in rubric["reason_codes"] if item["reason_code"] != reason_code
+        ]
+        return rubric
+
     def test_canonical_rubric_validates(self):
         self.assertEqual(self.mod.validate_rubric(self.rubric), [])
 
@@ -41,6 +48,68 @@ class QCHarnessTests(unittest.TestCase):
         rubric = {"schema_version": "1.0.0", "reason_codes": [self.rule, dict(self.rule)]}
 
         self.assertTrue(any("duplicate" in error for error in self.mod.validate_rubric(rubric)))
+
+    def test_missing_required_reason_codes_are_reported_in_canonical_order(self):
+        rubric = json.loads(json.dumps(self.rubric))
+        removed = [
+            "R4.AESTHETIC.COMPOSITION",
+            "R1.TRUTH.SOURCE_FIDELITY",
+            "R4.AESTHETIC.TIER3_WISH",
+            "R5.SET_EXPORT.EXPORT_READY",
+        ]
+        rubric["reason_codes"] = [
+            item for item in rubric["reason_codes"] if item["reason_code"] not in removed
+        ]
+
+        errors = self.mod.validate_rubric(rubric)
+        missing = [error for error in errors if error.startswith("missing required reason_code: ")]
+
+        self.assertEqual(
+            [
+                "missing required reason_code: R1.TRUTH.SOURCE_FIDELITY",
+                "missing required reason_code: R4.AESTHETIC.COMPOSITION",
+                "missing required reason_code: R4.AESTHETIC.TIER3_WISH",
+                "missing required reason_code: R5.SET_EXPORT.EXPORT_READY",
+            ],
+            missing,
+        )
+
+    def test_missing_required_reason_code_reports_composition(self):
+        errors = self.mod.validate_rubric(self.build_rubric_without("R4.AESTHETIC.COMPOSITION"))
+
+        self.assertIn("missing required reason_code: R4.AESTHETIC.COMPOSITION", errors)
+
+    def test_missing_required_reason_code_reports_source_fidelity(self):
+        errors = self.mod.validate_rubric(self.build_rubric_without("R1.TRUTH.SOURCE_FIDELITY"))
+
+        self.assertIn("missing required reason_code: R1.TRUTH.SOURCE_FIDELITY", errors)
+
+    def test_missing_required_reason_code_reports_tier3_wish(self):
+        errors = self.mod.validate_rubric(self.build_rubric_without("R4.AESTHETIC.TIER3_WISH"))
+
+        self.assertIn("missing required reason_code: R4.AESTHETIC.TIER3_WISH", errors)
+
+    def test_missing_required_reason_code_reports_r5_export(self):
+        errors = self.mod.validate_rubric(self.build_rubric_without("R5.SET_EXPORT.EXPORT_READY"))
+
+        self.assertIn("missing required reason_code: R5.SET_EXPORT.EXPORT_READY", errors)
+
+    def test_missing_required_reason_code_reports_remaining_canonical_classes(self):
+        required = [
+            "R0_READY.CONTRACT.MISSING_INPUTS",
+            "R1.TRUTH.PRODUCT_COUNT",
+            "R1.TRUTH.COMPLIANCE_CEILING",
+            "R2.TEXT_IDENTITY.TEXT_MISMATCH",
+            "R3.INTENT.MISLOCKED_INTENT",
+            "R4.AESTHETIC.HUMAN_REALISM",
+            "R4.AESTHETIC.STYLE",
+            "R5.SET_EXPORT.ROLE_MAPPING",
+        ]
+
+        for reason_code in required:
+            with self.subTest(reason_code=reason_code):
+                errors = self.mod.validate_rubric(self.build_rubric_without(reason_code))
+                self.assertIn(f"missing required reason_code: {reason_code}", errors)
 
     def test_validate_findings_rejects_malformed_objects(self):
         errors = self.mod.validate_findings([{"block_id": "02"}])

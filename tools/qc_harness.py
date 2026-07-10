@@ -19,6 +19,20 @@ STAGE_ORDER = {
 SEVERITY_ORDER = {"BLOCKER": 0, "MAJOR": 1, "MINOR": 2, "WISH": 3}
 ALLOWED_REMEDIES = {"HOLD", "RENDER", "FRONT_SWAP", "TYPESET", "PASS", "BACKLOG", "NOT_POSTABLE"}
 HUMAN_GATE_REMEDIES = {"HOLD", "FRONT_SWAP", "TYPESET", "NOT_POSTABLE"}
+REQUIRED_REASON_CODES = (
+    "R0_READY.CONTRACT.MISSING_INPUTS",
+    "R1.TRUTH.PRODUCT_COUNT",
+    "R1.TRUTH.COMPLIANCE_CEILING",
+    "R1.TRUTH.SOURCE_FIDELITY",
+    "R2.TEXT_IDENTITY.TEXT_MISMATCH",
+    "R3.INTENT.MISLOCKED_INTENT",
+    "R4.AESTHETIC.HUMAN_REALISM",
+    "R4.AESTHETIC.COMPOSITION",
+    "R4.AESTHETIC.STYLE",
+    "R4.AESTHETIC.TIER3_WISH",
+    "R5.SET_EXPORT.ROLE_MAPPING",
+    "R5.SET_EXPORT.EXPORT_READY",
+)
 
 
 def _load_reason_code_index(rubric: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -79,6 +93,10 @@ def validate_rubric(rubric: dict[str, Any]) -> list[str]:
             errors.append(f"reason_codes[{index}].remedy_id must be one of {sorted(ALLOWED_REMEDIES)}")
         if not isinstance(root_lever, str) or not root_lever.strip():
             errors.append(f"reason_codes[{index}].root_lever must be a nonempty string")
+
+    for reason_code in REQUIRED_REASON_CODES:
+        if reason_code not in seen:
+            errors.append(f"missing required reason_code: {reason_code}")
 
     return errors
 
