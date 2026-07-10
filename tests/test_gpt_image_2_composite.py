@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +20,12 @@ def load_backend():
 
 class GptImageCompositeBackendTests(unittest.TestCase):
     PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake"
+
+    def _generated_png(self, root, *parts):
+        path = Path(root).joinpath("generated_images", *parts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.PNG_BYTES)
+        return path
 
     def test_single_pass_prompt_forbids_self_review_and_regeneration(self):
         mod = load_backend()
@@ -58,6 +65,77 @@ class GptImageCompositeBackendTests(unittest.TestCase):
         )
 
         self.assertEqual([Path("/tmp/codex/generated_images/ig_abc.png")], mod.extract_generated_artifacts(output))
+
+    def test_extracts_quoted_backtick_and_unquoted_paths_with_spaces_and_punctuation(self):
+        mod = load_backend()
+
+        output = (
+            'generated image: "C:\\tmp\\generated_images\\space name.png",\n'
+            "generated image: 'C:\\tmp\\generated_images\\single quote.png'.\n"
+            "generated image: `/tmp/codex/generated_images/back tick.png`;\n"
+            "generated image: /tmp/codex/generated_images/unquoted space.png).\n"
+        )
+
+        self.assertEqual(
+            [
+                Path(r"C:\tmp\generated_images\space name.png"),
+                Path(r"C:\tmp\generated_images\single quote.png"),
+                Path("/tmp/codex/generated_images/back tick.png"),
+                Path("/tmp/codex/generated_images/unquoted space.png"),
+            ],
+            mod.extract_generated_artifacts(output),
+        )
+
+    def test_select_deduplicates_same_resolved_artifact_identity(self):
+        mod = load_backend()
+
+        with tempfile.TemporaryDirectory() as td:
+            source = self._generated_png(td, "same file.png")
+            variant = str(source).replace(os.sep, "/")
+            output = f"generated image: {source}\ngenerated image: `{variant}`\n"
+
+            self.assertEqual(source.resolve(), mod.select_session_artifact(output, 0))
+
+    def test_select_rejects_traversal_that_resolves_outside_generated_images(self):
+        mod = load_backend()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            outside = root / "outside.png"
+            outside.write_bytes(self.PNG_BYTES)
+            candidate = root / "generated_images" / ".." / "outside.png"
+
+            with self.assertRaisesRegex(RuntimeError, "generated_images"):
+                mod.select_session_artifact(f"generated image: {candidate}\n", 0)
+
+    def test_select_rejects_relative_and_unc_artifact_paths(self):
+        mod = load_backend()
+
+        with self.assertRaisesRegex(RuntimeError, "local absolute"):
+            mod.select_session_artifact("generated image: generated_images\\relative.png\n", 0)
+
+        with self.assertRaisesRegex(RuntimeError, "local absolute"):
+            mod.select_session_artifact("generated image: \\\\server\\share\\generated_images\\remote.png\n", 0)
+
+    def test_select_rejects_symlink_escape_from_generated_images(self):
+        mod = load_backend()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            outside_dir = root / "outside"
+            outside_dir.mkdir()
+            escaped = outside_dir / "escape.png"
+            escaped.write_bytes(self.PNG_BYTES)
+            generated_dir = root / "generated_images"
+            generated_dir.mkdir()
+            link = generated_dir / "link.png"
+            try:
+                link.symlink_to(escaped)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlink creation is not supported in this environment")
+
+            with self.assertRaisesRegex(RuntimeError, "generated_images"):
+                mod.select_session_artifact(f"generated image: {link}\n", 0)
 
     def test_ambiguous_session_artifacts_fail_closed(self):
         mod = load_backend()
@@ -129,6 +207,160 @@ class GptImageCompositeBackendTests(unittest.TestCase):
         self.assertIn("workdir", provenance)
         self.assertEqual(calls[0][1]["encoding"], "utf-8")
         self.assertIn("Ti\u1ebfng Vi\u1ec7t", calls[0][1]["input"])
+
+    def test_sidecar_publish_failure_leaves_no_final_png(self):
+        mod = load_backend()
+        original_run = mod.subprocess.run
+        original_replace = mod.os.replace
+
+        class Result:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, stdout):
+                self.stdout = stdout
+
+        def fake_run(cmd, **kwargs):
+            work = Path(cmd[cmd.index("-C") + 1])
+            generated = self._generated_png(work, "selected.png")
+            return Result(f"generated image: {generated}\n")
+
+        def fail_sidecar_replace(src, dst):
+            if str(dst).endswith(".provenance.json"):
+                raise OSError("sidecar replace failed")
+            return original_replace(src, dst)
+
+        mod.subprocess.run = fake_run
+        mod.os.replace = fail_sidecar_replace
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "requested.png"
+                rc = mod.run_codex("Make image", out, "1024x1024", [], 5, 1)
+
+                self.assertEqual(rc, 1)
+                self.assertFalse(out.exists())
+                self.assertFalse(out.with_suffix(out.suffix + ".provenance.json").exists())
+        finally:
+            mod.subprocess.run = original_run
+            mod.os.replace = original_replace
+
+    def test_output_publish_failure_rolls_back_published_sidecar(self):
+        mod = load_backend()
+        original_run = mod.subprocess.run
+        original_replace = mod.os.replace
+
+        class Result:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, stdout):
+                self.stdout = stdout
+
+        def fake_run(cmd, **kwargs):
+            work = Path(cmd[cmd.index("-C") + 1])
+            generated = self._generated_png(work, "selected.png")
+            return Result(f"generated image: {generated}\n")
+
+        def fail_output_replace(src, dst):
+            if str(dst).endswith("requested.png"):
+                raise OSError("output replace failed")
+            return original_replace(src, dst)
+
+        mod.subprocess.run = fake_run
+        mod.os.replace = fail_output_replace
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "requested.png"
+                rc = mod.run_codex("Make image", out, "1024x1024", [], 5, 1)
+
+                self.assertEqual(rc, 1)
+                self.assertFalse(out.exists())
+                self.assertFalse(out.with_suffix(out.suffix + ".provenance.json").exists())
+        finally:
+            mod.subprocess.run = original_run
+            mod.os.replace = original_replace
+
+    def test_publication_oserror_retries_with_fresh_session(self):
+        mod = load_backend()
+        original_run = mod.subprocess.run
+        original_replace = mod.os.replace
+        calls = []
+        failed_once = []
+
+        class Result:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, stdout):
+                self.stdout = stdout
+
+        def fake_run(cmd, **kwargs):
+            work = Path(cmd[cmd.index("-C") + 1])
+            calls.append(work)
+            generated = self._generated_png(work, "selected.png")
+            return Result(f"generated image: {generated}\n")
+
+        def fail_first_sidecar_replace(src, dst):
+            if str(dst).endswith(".provenance.json") and not failed_once:
+                failed_once.append(True)
+                raise OSError("sidecar replace failed once")
+            return original_replace(src, dst)
+
+        mod.subprocess.run = fake_run
+        mod.os.replace = fail_first_sidecar_replace
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "requested.png"
+                rc = mod.run_codex("Make image", out, "1024x1024", [], 5, 2)
+                provenance = json.loads(out.with_suffix(out.suffix + ".provenance.json").read_text(encoding="utf-8"))
+
+                self.assertEqual(rc, 0)
+                self.assertEqual(out.read_bytes(), self.PNG_BYTES)
+                self.assertEqual(provenance["generated_hash"], provenance["output_hash"])
+        finally:
+            mod.subprocess.run = original_run
+            mod.os.replace = original_replace
+
+        self.assertEqual(len(calls), 2)
+        self.assertNotEqual(calls[0], calls[1])
+
+    def test_keep_log_failure_does_not_corrupt_valid_proven_pair(self):
+        mod = load_backend()
+        original_run = mod.subprocess.run
+        original_atomic_copy = mod._atomic_copy
+
+        class Result:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, stdout):
+                self.stdout = stdout
+
+        def fake_run(cmd, **kwargs):
+            work = Path(cmd[cmd.index("-C") + 1])
+            generated = self._generated_png(work, "selected.png")
+            return Result(f"generated image: {generated}\n")
+
+        def fail_log_copy(src, dst):
+            if str(dst).endswith(".codex.log"):
+                raise OSError("log copy failed")
+            return original_atomic_copy(src, dst)
+
+        mod.subprocess.run = fake_run
+        mod._atomic_copy = fail_log_copy
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "requested.png"
+                rc = mod.run_codex("Make image", out, "1024x1024", [], 5, 1, keep_log=True)
+                provenance = json.loads(out.with_suffix(out.suffix + ".provenance.json").read_text(encoding="utf-8"))
+
+                self.assertEqual(rc, 0)
+                self.assertEqual(out.read_bytes(), self.PNG_BYTES)
+                self.assertEqual(provenance["generated_hash"], provenance["output_hash"])
+                self.assertFalse(out.with_suffix(".codex.log").exists())
+        finally:
+            mod.subprocess.run = original_run
+            mod._atomic_copy = original_atomic_copy
 
     def test_retry_attempts_use_distinct_workdirs_and_do_not_select_prior_artifact(self):
         mod = load_backend()

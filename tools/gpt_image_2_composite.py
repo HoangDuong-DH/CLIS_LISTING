@@ -27,7 +27,8 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Filesystems can expose coarse mtimes. Allow a small documented skew while still rejecting old artifacts.
 FS_MTIME_TOLERANCE_NS = 2_000_000_000
 GENERATED_IMAGE_PATH_RE = re.compile(
-    r"(?P<path>(?:[A-Za-z]:[\\/]|/)[^\r\n\"'<>|]*generated_images[\\/][^\s\"'<>|]+?\.png)",
+    r"(?P<quote>[\"'`])(?P<qpath>(?:[A-Za-z]:[\\/]|/)[^\r\n\"'`<>|]*?generated_images[\\/][^\r\n\"'`<>|]*?\.png)(?P=quote)"
+    r"|(?P<upath>(?:[A-Za-z]:[\\/]|/)[^\r\n\"'`<>|]*?generated_images[\\/][^\r\n\"'`<>|]*?\.png)",
     re.IGNORECASE,
 )
 
@@ -100,11 +101,15 @@ def _atomic_write_json(path, data):
             tmp_path.unlink()
 
 
+def _path_identity(path):
+    return os.path.normcase(str(Path(path).resolve(strict=False)))
+
+
 def extract_generated_artifacts(output):
     artifacts = []
     seen = set()
     for match in GENERATED_IMAGE_PATH_RE.finditer(output or ""):
-        raw = match.group("path").rstrip(".,);]")
+        raw = match.group("qpath") or match.group("upath")
         if raw not in seen:
             seen.add(raw)
             artifacts.append(Path(raw))
@@ -119,12 +124,39 @@ def _is_valid_png(path):
         return False
 
 
+def _is_inside_generated_images(path):
+    return any(part.lower() == "generated_images" for part in Path(path).parts)
+
+
+def _is_supported_absolute_path(path):
+    text = str(path)
+    if text.startswith("\\\\") or text.startswith("//"):
+        return False
+    return Path(path).is_absolute()
+
+
 def select_session_artifact(output, run_started_ns):
-    artifacts = extract_generated_artifacts(output)
+    artifacts = []
+    seen = set()
+    raw_artifacts = extract_generated_artifacts(output)
+    if not raw_artifacts and "generated_images" in (output or "").lower() and ".png" in (output or "").lower():
+        raise RuntimeError("generated artifact is not a supported local absolute path")
+
+    for artifact in raw_artifacts:
+        if not _is_supported_absolute_path(artifact):
+            raise RuntimeError("generated artifact is not a supported local absolute path: %s" % artifact)
+        source = artifact.expanduser().resolve(strict=False)
+        identity = _path_identity(source)
+        if identity not in seen:
+            seen.add(identity)
+            artifacts.append(source)
+
     if len(artifacts) != 1:
         raise RuntimeError("expected exactly one generated artifact from this Codex session, found %d" % len(artifacts))
 
-    source = artifacts[0].expanduser().resolve(strict=False)
+    source = artifacts[0]
+    if not _is_inside_generated_images(source):
+        raise RuntimeError("resolved generated artifact is outside generated_images: %s" % source)
     if not source.is_file():
         raise RuntimeError("generated artifact does not exist: %s" % source)
     if source.suffix.lower() != ".png" or not _is_valid_png(source):
@@ -134,6 +166,66 @@ def select_session_artifact(output, run_started_ns):
     if mtime_ns + FS_MTIME_TOLERANCE_NS < run_started_ns:
         raise RuntimeError("generated artifact is older than session start: %s" % source)
     return source
+
+
+def _prepare_output_pair(source, out, provenance):
+    out = Path(out)
+    sidecar = out.with_suffix(out.suffix + ".provenance.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    output_tmp = None
+    sidecar_tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix=out.name + ".", suffix=".tmp", dir=str(out.parent), delete=False) as tmp:
+            output_tmp = Path(tmp.name)
+        shutil.copyfile(source, output_tmp)
+        provenance["output_hash"] = file_sha256(output_tmp)
+
+        payload = json.dumps(provenance, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        with tempfile.NamedTemporaryFile("w", prefix=sidecar.name + ".", suffix=".tmp", dir=str(sidecar.parent), delete=False, encoding="utf-8", newline="\n") as tmp:
+            tmp.write(payload)
+            sidecar_tmp = Path(tmp.name)
+        return output_tmp, sidecar_tmp
+    except Exception:
+        for tmp_path in (output_tmp, sidecar_tmp):
+            if tmp_path and tmp_path.exists():
+                tmp_path.unlink()
+        raise
+
+
+def _publish_output_pair(output_tmp, sidecar_tmp, out):
+    out = Path(out)
+    sidecar = out.with_suffix(out.suffix + ".provenance.json")
+    published_sidecar = False
+    try:
+        os.replace(sidecar_tmp, sidecar)
+        published_sidecar = True
+        os.replace(output_tmp, out)
+    except Exception:
+        if published_sidecar:
+            try:
+                sidecar.unlink()
+            except FileNotFoundError:
+                pass
+        try:
+            if out.exists():
+                out.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+    finally:
+        for tmp_path in (output_tmp, sidecar_tmp):
+            if tmp_path.exists():
+                tmp_path.unlink()
+
+
+def _remove_unproven_outputs(out):
+    out = Path(out)
+    sidecar = out.with_suffix(out.suffix + ".provenance.json")
+    for path in (out, sidecar):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def _copy_inputs(inputs, work):
@@ -207,7 +299,6 @@ def run_codex(prompt, out, size, inputs, timeout_sec, retries, keep_log=False, s
                 if result is None or result.returncode != 0:
                     raise RuntimeError("codex exec failed")
                 source = select_session_artifact(last, run_started_ns)
-                _atomic_copy(source, out)
                 provenance = {
                     "schema_version": "1.0.0",
                     "session_id": session_id,
@@ -215,19 +306,23 @@ def run_codex(prompt, out, size, inputs, timeout_sec, retries, keep_log=False, s
                     "generated_artifact": str(source),
                     "generated_hash": file_sha256(source),
                     "output_path": str(out),
-                    "output_hash": file_sha256(out),
                     "run_started_at": run_started_at,
                     "run_finished_at": run_finished_at,
                     "run_started_ns": run_started_ns,
                     "run_finished_ns": run_finished_ns,
                     "model_context": full_prompt_template_context,
                 }
-                _atomic_write_json(out.with_suffix(out.suffix + ".provenance.json"), provenance)
+                output_tmp, sidecar_tmp = _prepare_output_pair(source, out, provenance)
+                _publish_output_pair(output_tmp, sidecar_tmp, out)
                 if keep_log:
-                    _atomic_copy(log_path, out.with_suffix(".codex.log"))
+                    try:
+                        _atomic_copy(log_path, out.with_suffix(".codex.log"))
+                    except OSError as exc:
+                        print("gpt_image_2_composite: keep_log failed after proven output pair: %s" % exc, file=sys.stderr)
                 print(str(out))
                 return 0
-            except RuntimeError as exc:
+            except Exception as exc:
+                _remove_unproven_outputs(out)
                 last = "%s\n%s" % (last, exc)
 
             if attempt < retries:
