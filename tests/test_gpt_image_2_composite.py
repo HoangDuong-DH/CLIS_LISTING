@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 import os
 import threading
@@ -22,6 +23,55 @@ def load_backend():
 
 class GptImageCompositeBackendTests(unittest.TestCase):
     PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake"
+
+    @staticmethod
+    def _sha256_hex(data):
+        return hashlib.sha256(data).hexdigest()
+
+    @classmethod
+    def _fingerprint_text(cls, text):
+        return cls._sha256_hex(text.encode("utf-8"))[:12]
+
+    @classmethod
+    def _source_hash(cls, inputs):
+        digest = hashlib.sha256()
+        for path in inputs:
+            digest.update(Path(path).read_bytes())
+        return digest.hexdigest()
+
+    def _worker_contract(self, worker_id, prompt, inputs, output_path, artifact_name):
+        return {
+            "worker_id": worker_id,
+            "prompt": prompt,
+            "prompt_fingerprint": self._fingerprint_text(prompt),
+            "source_hash": self._source_hash(inputs),
+            "expected_output_path": Path(output_path),
+            "artifact_name": artifact_name,
+        }
+
+    def _assert_worker_ownership(self, contract, result, record, seen_sessions, seen_workdirs):
+        provenance = result["provenance"]
+        expected_artifact = record["work"] / "generated_images" / contract["artifact_name"]
+        expected_sidecar = Path(result["output"].with_suffix(result["output"].suffix + ".provenance.json"))
+
+        self.assertEqual(contract["worker_id"], result["worker_id"])
+        self.assertEqual(contract["worker_id"], record["worker_id"])
+        self.assertEqual(contract["prompt_fingerprint"], self._fingerprint_text(record["requested_prompt"]))
+        self.assertEqual(contract["source_hash"], record["source_hash"])
+        self.assertEqual(contract["source_hash"], self._source_hash(record["inputs"]))
+        self.assertEqual(contract["expected_output_path"], result["output"])
+        self.assertEqual(str(contract["expected_output_path"].resolve()), provenance["output_path"])
+        self.assertEqual(expected_artifact, Path(provenance["generated_artifact"]))
+        self.assertEqual(expected_artifact, record["artifact"])
+        self.assertEqual(record["payload_hash"], provenance["generated_hash"])
+        self.assertEqual(record["payload_hash"], provenance["output_hash"])
+        self.assertEqual(provenance["generated_hash"], provenance["output_hash"])
+        self.assertEqual(expected_sidecar, result["sidecar"])
+        self.assertTrue(result["sidecar"].is_file())
+        self.assertNotIn(provenance["session_id"], seen_sessions)
+        self.assertNotIn(provenance["workdir"], seen_workdirs)
+        seen_sessions.add(provenance["session_id"])
+        seen_workdirs.add(provenance["workdir"])
 
     def _generated_png(self, root, *parts):
         path = Path(root).joinpath("generated_images", *parts)
@@ -499,6 +549,7 @@ class GptImageCompositeBackendTests(unittest.TestCase):
         mod = load_backend()
         barrier = threading.Barrier(2)
         original_run = mod.subprocess.run
+        contracts = {}
         records = {}
         record_lock = threading.Lock()
 
@@ -514,7 +565,7 @@ class GptImageCompositeBackendTests(unittest.TestCase):
             prompt = kwargs["input"]
             barrier.wait(timeout=5)
             tag = "alpha" if "alpha" in prompt else "beta"
-            artifact_name = "generated_%s.png" % tag
+            artifact_name = contracts[tag]["artifact_name"]
             artifact = work / "generated_images" / artifact_name
             artifact.parent.mkdir(parents=True, exist_ok=True)
             payload = (
@@ -528,10 +579,15 @@ class GptImageCompositeBackendTests(unittest.TestCase):
             artifact.write_bytes(payload)
             with record_lock:
                 records[tag] = {
+                    "worker_id": contracts[tag]["worker_id"],
                     "work": work,
+                    "requested_prompt": "alpha prompt" if tag == "alpha" else "beta prompt",
                     "prompt": prompt,
                     "artifact": artifact,
+                    "inputs": list(inputs_map[tag]),
+                    "source_hash": self._source_hash(inputs_map[tag]),
                     "payload": payload,
+                    "payload_hash": self._sha256_hex(payload),
                     "input_arg": cmd[cmd.index("--image") + 1],
                 }
             return Result("generated image: %s\n" % artifact)
@@ -546,6 +602,16 @@ class GptImageCompositeBackendTests(unittest.TestCase):
                 inputs_beta = [root / "beta-input.png"]
                 inputs_alpha[0].write_bytes(b"alpha input")
                 inputs_beta[0].write_bytes(b"beta input")
+                inputs_map = {
+                    "alpha": inputs_alpha,
+                    "beta": inputs_beta,
+                }
+                contracts.update(
+                    {
+                        "alpha": self._worker_contract("worker-alpha", "alpha prompt", inputs_alpha, out_alpha, "generated_alpha.png"),
+                        "beta": self._worker_contract("worker-beta", "beta prompt", inputs_beta, out_beta, "generated_beta.png"),
+                    }
+                )
 
                 results = {}
                 errors = []
@@ -554,8 +620,10 @@ class GptImageCompositeBackendTests(unittest.TestCase):
                     try:
                         rc = mod.run_codex(prompt, out, "1024x1024", inputs, 5, 1)
                         results[name] = {
+                            "worker_id": contracts[name]["worker_id"],
                             "rc": rc,
                             "output": out,
+                            "sidecar": out.with_suffix(out.suffix + ".provenance.json"),
                             "provenance": json.loads(out.with_suffix(out.suffix + ".provenance.json").read_text(encoding="utf-8")),
                         }
                     except BaseException as exc:
@@ -576,8 +644,6 @@ class GptImageCompositeBackendTests(unittest.TestCase):
 
                 alpha = results["alpha"]
                 beta = results["beta"]
-                alpha_sidecar = alpha["output"].with_suffix(alpha["output"].suffix + ".provenance.json")
-                beta_sidecar = beta["output"].with_suffix(beta["output"].suffix + ".provenance.json")
                 alpha_prov = alpha["provenance"]
                 beta_prov = beta["provenance"]
                 alpha_record = records["alpha"]
@@ -593,17 +659,36 @@ class GptImageCompositeBackendTests(unittest.TestCase):
                 self.assertNotEqual(alpha_prov["workdir"], beta_prov["workdir"])
                 self.assertNotEqual(alpha_prov["generated_artifact"], beta_prov["generated_artifact"])
                 self.assertNotEqual(alpha_prov["output_path"], beta_prov["output_path"])
-                self.assertNotEqual(alpha_sidecar, beta_sidecar)
-                self.assertTrue(alpha_sidecar.is_file())
-                self.assertTrue(beta_sidecar.is_file())
-                self.assertEqual(alpha_prov["generated_hash"], alpha_prov["output_hash"])
-                self.assertEqual(beta_prov["generated_hash"], beta_prov["output_hash"])
-                self.assertNotEqual(alpha_prov["generated_hash"], beta_prov["generated_hash"])
+                self.assertNotEqual(alpha["sidecar"], beta["sidecar"])
                 self.assertEqual(alpha_record["payload"], alpha["output"].read_bytes())
                 self.assertEqual(beta_record["payload"], beta["output"].read_bytes())
                 self.assertNotEqual(alpha["output"].read_bytes(), beta["output"].read_bytes())
                 self.assertEqual(alpha_prov["model_context"]["input_count"], 1)
                 self.assertEqual(beta_prov["model_context"]["input_count"], 1)
+
+                seen_sessions = set()
+                seen_workdirs = set()
+                self._assert_worker_ownership(contracts["alpha"], alpha, alpha_record, seen_sessions, seen_workdirs)
+                self._assert_worker_ownership(contracts["beta"], beta, beta_record, seen_sessions, seen_workdirs)
+
+                with self.subTest("swap-entire-results"):
+                    with self.assertRaises(AssertionError):
+                        self._assert_worker_ownership(contracts["alpha"], beta, beta_record, set(), set())
+                    with self.assertRaises(AssertionError):
+                        self._assert_worker_ownership(contracts["beta"], alpha, alpha_record, set(), set())
+
+                tampered_alpha = {
+                    **alpha,
+                    "provenance": {
+                        **alpha_prov,
+                        "generated_artifact": beta_prov["generated_artifact"],
+                        "generated_hash": beta_prov["generated_hash"],
+                        "output_hash": beta_prov["output_hash"],
+                    },
+                }
+                with self.subTest("substitute-b-generated-artifact-and-hash"):
+                    with self.assertRaises(AssertionError):
+                        self._assert_worker_ownership(contracts["alpha"], tampered_alpha, alpha_record, set(), set())
         finally:
             mod.subprocess.run = original_run
 
