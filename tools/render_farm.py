@@ -349,9 +349,28 @@ def maybe_file_sha12(path):
     try:
         if path and os.path.isfile(path):
             return file_sha12(path)
-    except OSError:
+    except Exception:
         pass
     return None
+
+def manifest_put_best_effort(man, tid, rec):
+    try:
+        man.put(tid, rec)
+        return None
+    except Exception as e:
+        return bounded_text(e)
+
+def manifest_put_terminal(man, tid, rec, attempts=3, sleep_fn=None):
+    last = None
+    for i in range(max(1, attempts)):
+        try:
+            man.put(tid, rec)
+            return
+        except Exception as e:
+            last = e
+            if sleep_fn and i < attempts - 1:
+                sleep_fn(i)
+    raise RuntimeError("manifest terminal write failed for %s after %d attempts: %s" % (tid, max(1, attempts), last))
 
 class RunReport:
     def __init__(self, path, run_meta):
@@ -533,9 +552,9 @@ def is_done(task, man, force=False):
 def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec, backend_timeout_sec, backend_retries, single_pass, bash_path=None, run_report=None):
     tid = task["task_id"]
     if task["missing"]:
-        man.put(tid, {**_rec(task), "status": "failed", "error": "missing source: " + ",".join(os.path.basename(m) for m in task["missing"])})
-        log("  MISSING-SRC   %s" % tid); return "failed"
-    man.put(tid, {**_rec(task), "status": "running"})
+        manifest_put_terminal(man, tid, {**_rec(task), "status": "failed", "error": "missing source: " + ",".join(os.path.basename(m) for m in task["missing"])})
+        log("  MISSING-SRC   %s" % tid); return False
+    manifest_put_best_effort(man, tid, {**_rec(task), "status": "running"})
     last = ""
     for attempt in range(1, retries + 1):
         tmp_out = "%s.tmp.%s.%s.png" % (task["output_path"], os.getpid(), threading.get_ident())
@@ -556,73 +575,157 @@ def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec,
         )
         worker_id = "worker-%s" % threading.get_ident()
         attempt_id = run_report.start_attempt(task, attempt, worker_id) if run_report else None
-        gov.acquire()
         t0 = time.time()
+        acquired = False
+        terminal = None
+        base_exc = None
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
-            dt = round(time.time() - t0, 1)
-        except subprocess.TimeoutExpired as e:
-            dt = round(time.time() - t0, 1)
-            r = None
-            last = "timeout after %ss: %s" % (timeout_sec, (e.stderr or e.stdout or ""))
-        except FileNotFoundError as e:
-            dt = round(time.time() - t0, 1)
-            r = None
-            last = str(e)
-        except Exception as e:
-            dt = round(time.time() - t0, 1)
-            if run_report:
-                run_report.finish_attempt(attempt_id, {
+            try:
+                gov.acquire()
+                acquired = True
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
+                dt = round(time.time() - t0, 1)
+            except subprocess.TimeoutExpired as e:
+                dt = round(time.time() - t0, 1)
+                r = None
+                last = "timeout after %ss: %s" % (timeout_sec, (e.stderr or e.stdout or ""))
+                terminal = {
+                    "status": "timeout",
+                    "artifact_path": tmp_out,
+                    "artifact_hash": maybe_file_sha12(tmp_out),
+                    "error": last[-160:],
+                    "duration_sec": dt,
+                }
+            except (KeyboardInterrupt, SystemExit) as e:
+                dt = round(time.time() - t0, 1)
+                last = repr(e)
+                base_exc = e
+                terminal = {
                     "status": "failed",
                     "artifact_path": tmp_out,
                     "artifact_hash": maybe_file_sha12(tmp_out),
-                    "error": repr(e),
+                    "error": last[-160:],
                     "duration_sec": dt,
-                })
-            raise
+                }
+            except Exception as e:
+                dt = round(time.time() - t0, 1)
+                r = None
+                last = repr(e)
+                terminal = {
+                    "status": "failed",
+                    "artifact_path": tmp_out,
+                    "artifact_hash": maybe_file_sha12(tmp_out),
+                    "error": last[-160:],
+                    "duration_sec": dt,
+                }
+            finally:
+                if acquired:
+                    gov.release()
+
+            if terminal is None:
+                try:
+                    if r is not None:
+                        last = ((r.stderr or "") + "\n" + (r.stdout or ""))[-400:]
+                    ok_png, png_msg, actual_size = validate_png(tmp_out, task["size"])
+                    if r is not None and r.returncode == 0 and ok_png:
+                        os.replace(tmp_out, task["output_path"])
+                        gov.on_success()
+                        output_hash = file_sha12(task["output_path"])
+                        terminal = {
+                            "status": "done",
+                            "artifact_path": task["output_path"],
+                            "artifact_hash": output_hash,
+                            "output_path": task["output_path"],
+                            "output_hash": output_hash,
+                            "duration_sec": dt,
+                            "actual_size": actual_size,
+                        }
+                    else:
+                        if r is not None and r.returncode == 0 and not ok_png:
+                            last = png_msg
+                        terminal = {
+                            "status": "failed",
+                            "artifact_path": tmp_out,
+                            "artifact_hash": maybe_file_sha12(tmp_out),
+                            "error": last[-160:],
+                            "duration_sec": dt,
+                        }
+                except (KeyboardInterrupt, SystemExit) as e:
+                    base_exc = e
+                    last = repr(e)
+                    terminal = {
+                        "status": "failed",
+                        "artifact_path": tmp_out if os.path.exists(tmp_out) else task["output_path"],
+                        "artifact_hash": maybe_file_sha12(tmp_out) or maybe_file_sha12(task["output_path"]),
+                        "error": last[-160:],
+                        "duration_sec": round(time.time() - t0, 1),
+                    }
+                except Exception as e:
+                    last = repr(e)
+                    terminal = {
+                        "status": "failed",
+                        "artifact_path": tmp_out if os.path.exists(tmp_out) else task["output_path"],
+                        "artifact_hash": maybe_file_sha12(tmp_out) or maybe_file_sha12(task["output_path"]),
+                        "error": last[-160:],
+                        "duration_sec": round(time.time() - t0, 1),
+                    }
         finally:
-            gov.release()
-        if r is not None:
-            last = ((r.stderr or "") + "\n" + (r.stdout or ""))[-400:]
-        ok_png, png_msg, actual_size = validate_png(tmp_out, task["size"])
-        if r is not None and r.returncode == 0 and ok_png:
-            os.replace(tmp_out, task["output_path"])
-            gov.on_success()
-            output_hash = file_sha12(task["output_path"])
-            man.put(tid, {**_rec(task), "status": "done", "sec": dt, "retry_count": attempt - 1, "actual_size": actual_size, "output_hash": output_hash})
+            if terminal is None:
+                terminal = {
+                    "status": "failed",
+                    "artifact_path": tmp_out,
+                    "artifact_hash": maybe_file_sha12(tmp_out),
+                    "error": "attempt ended without terminal result",
+                    "duration_sec": round(time.time() - t0, 1),
+                }
+
+        if base_exc is not None:
             if run_report:
-                run_report.finish_attempt(attempt_id, {
-                    "status": "done",
-                    "artifact_path": task["output_path"],
-                    "artifact_hash": output_hash,
-                    "output_path": task["output_path"],
-                    "output_hash": output_hash,
-                    "duration_sec": dt,
-                })
-            log("  DONE %-22s %ss (try %d)" % (tid, dt, attempt))
+                run_report.finish_attempt(attempt_id, terminal)
+            manifest_put_best_effort(man, tid, {**_rec(task), "status": "failed", "retry_count": attempt, "error": bounded_text(terminal.get("error"))})
+            raise base_exc
+
+        if terminal["status"] == "done":
+            done_rec = {**_rec(task), "status": "done", "sec": terminal.get("duration_sec"), "retry_count": attempt - 1, "actual_size": terminal.get("actual_size"), "output_hash": terminal.get("output_hash")}
+            try:
+                manifest_put_terminal(man, tid, done_rec)
+            except RuntimeError as e:
+                terminal = {**terminal, "status": "failed", "error": bounded_text(e)}
+                if run_report:
+                    run_report.finish_attempt(attempt_id, terminal)
+                raise
+            if run_report:
+                run_report.finish_attempt(attempt_id, terminal)
+            log("  DONE %-22s %ss (try %d)" % (tid, terminal.get("duration_sec"), attempt))
             return "done"
-        if r is not None and r.returncode == 0 and not ok_png:
-            last = png_msg
-        cap = any(k in last.lower() for k in CAP_RE)
-        man.put(tid, {**_rec(task), "status": "running", "retry_count": attempt, "error": last[-160:]})
+
+        cap = any(k in (terminal.get("error") or last).lower() for k in CAP_RE)
+        if attempt >= retries:
+            failed_rec = {**_rec(task), "status": "failed", "retry_count": retries, "error": bounded_text(terminal.get("error"))}
+            try:
+                manifest_put_terminal(man, tid, failed_rec)
+            except RuntimeError as e:
+                terminal = {**terminal, "status": "failed", "error": bounded_text(e)}
+                if run_report:
+                    run_report.finish_attempt(attempt_id, terminal)
+                raise
+            if run_report:
+                run_report.finish_attempt(attempt_id, terminal)
+            log("  FAIL %-22s try %d :: %s" % (tid, attempt, (terminal.get("error") or "")[-90:]))
+            return False
+
+        manifest_put_best_effort(man, tid, {**_rec(task), "status": "running", "retry_count": attempt, "error": bounded_text(terminal.get("error"))})
         if run_report:
-            run_report.finish_attempt(attempt_id, {
-                "status": "timeout" if r is None and "timeout after" in last.lower() else "failed",
-                "artifact_path": tmp_out,
-                "artifact_hash": maybe_file_sha12(tmp_out),
-                "error": last[-160:],
-                "duration_sec": dt,
-            })
+            run_report.finish_attempt(attempt_id, terminal)
         if cap:
             gov.on_capacity()
             bo = backoffs[min(attempt - 1, len(backoffs) - 1)]
             log("  CAPACITY %-18s try %d, backoff %ss" % (tid, attempt, bo)); time.sleep(bo)
         else:
-            log("  FAIL %-22s try %d :: %s" % (tid, attempt, last[-90:]))
+            log("  FAIL %-22s try %d :: %s" % (tid, attempt, (terminal.get("error") or last)[-90:]))
             if attempt < retries:
                 time.sleep(15)
-    man.put(tid, {**_rec(task), "status": "failed", "retry_count": retries, "error": last[-160:]})
-    return "failed"
+    return False
 
 def _rec(t):
     rec = {"task_id": t["task_id"], "listing_id": t.get("listing_id"), "pack_path": t.get("pack_path"),
@@ -784,7 +887,7 @@ def main():
             except Exception:
                 pass
         lock.release()
-    ok = results.count("done"); nfail = results.count("failed")
+    ok = results.count("done"); nfail = sum(1 for r in results if r != "done")
     failed_ids = [tid for tid, rec in man.data.items() if rec.get("status") == "failed"]
     log("\nFARM DONE %.0fs: %d done, %d failed, ceiling K=%d. manifest=%s" %
         (time.time() - t0, ok, nfail, gov.ceiling, man_path))
