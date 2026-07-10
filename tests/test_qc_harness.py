@@ -128,6 +128,70 @@ class QCHarnessTests(unittest.TestCase):
             self.assertEqual(report, json.loads(report_path.read_text(encoding="utf-8")))
             self.assertFalse(any(child.name.startswith("qc_report.json.") for child in report_path.parent.iterdir()))
 
+    def test_style_rerender_stays_render_below_attempt_cap(self):
+        findings = [{"reason_code": "R4.AESTHETIC.STYLE", "block_id": "02", "root_lever": "lighting"}]
+
+        report = self.mod.route_findings(findings, self.rubric, attempts={"02": 1})
+
+        self.assertEqual("RENDER", report["selected_remedy"]["remedy_id"])
+        self.assertEqual("style", report["selected_remedy"]["root_lever"])
+
+    def test_style_rerender_cap_becomes_not_postable(self):
+        findings = [{"reason_code": "R4.AESTHETIC.STYLE", "block_id": "02", "root_lever": "lighting"}]
+
+        report = self.mod.route_findings(findings, self.rubric, attempts={"02": 2})
+
+        self.assertEqual("NOT_POSTABLE", report["selected_remedy"]["remedy_id"])
+        self.assertEqual("style", report["selected_remedy"]["root_lever"])
+
+    def test_selected_remedy_shape_is_bounded(self):
+        findings = [{"reason_code": "R4.AESTHETIC.STYLE", "block_id": "02", "root_lever": "lighting"}]
+
+        report = self.mod.route_findings(findings, self.rubric)
+
+        self.assertEqual(
+            {
+                "remedy_id",
+                "scope",
+                "block_id",
+                "root_lever",
+                "max_attempts",
+                "requires_human_gate",
+            },
+            set(report["selected_remedy"]),
+        )
+        self.assertEqual(2, report["selected_remedy"]["max_attempts"])
+
+    def test_custom_remedy_override_is_ignored(self):
+        findings = [
+            {
+                "reason_code": "R4.AESTHETIC.STYLE",
+                "block_id": "02",
+                "root_lever": "lighting",
+                "remedy_id": "PASS",
+            }
+        ]
+
+        report = self.mod.route_findings(findings, self.rubric)
+
+        self.assertEqual("RENDER", report["selected_remedy"]["remedy_id"])
+        self.assertEqual("style", report["selected_remedy"]["root_lever"])
+
+    def test_empty_findings_clean_pass_has_no_invented_lever(self):
+        report = self.mod.route_findings([], self.rubric)
+
+        self.assertEqual("PASS", report["verdict"])
+        self.assertEqual("PASS", report["selected_remedy"]["remedy_id"])
+        self.assertIsNone(report["selected_remedy"]["root_lever"])
+
+    def test_tier3_wish_does_not_block(self):
+        findings = [{"reason_code": "R4.AESTHETIC.TIER3_WISH", "block_id": "02", "root_lever": "polish"}]
+
+        report = self.mod.route_findings(findings, self.rubric)
+
+        self.assertEqual("PASS", report["verdict"])
+        self.assertEqual("BACKLOG", report["selected_remedy"]["remedy_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

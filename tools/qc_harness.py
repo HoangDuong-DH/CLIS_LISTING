@@ -157,7 +157,7 @@ def _pass_report(rubric: dict[str, Any]) -> dict[str, Any]:
             "remedy_id": "PASS",
             "scope": "listing",
             "block_id": None,
-            "root_lever": "pass",
+            "root_lever": None,
             "max_attempts": 2,
             "requires_human_gate": False,
         },
@@ -176,8 +176,31 @@ def _selected_remedy(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _selected_remedy_with_attempt_cap(item: dict[str, Any], attempts: dict[str, Any]) -> dict[str, Any]:
+    remedy = _selected_remedy(item)
+    if remedy["remedy_id"] != "RENDER":
+        return remedy
+
+    block_id = remedy["block_id"]
+    if block_id is None:
+        return remedy
+
+    attempt_count = attempts.get(block_id, 0)
+    if attempt_count >= 2:
+        return {
+            "remedy_id": "NOT_POSTABLE",
+            "scope": remedy["scope"],
+            "block_id": block_id,
+            "root_lever": remedy["root_lever"],
+            "max_attempts": 2,
+            "requires_human_gate": True,
+        }
+
+    return remedy
+
+
 def route_findings(findings: list[dict], rubric: dict[str, Any], attempts: dict | None = None) -> dict[str, Any]:
-    del attempts
+    attempts = attempts or {}
 
     rubric_errors = validate_rubric(rubric)
     finding_errors = validate_findings(findings)
@@ -190,7 +213,14 @@ def route_findings(findings: list[dict], rubric: dict[str, Any], attempts: dict 
         definition = reason_index.get(finding["reason_code"])
         if definition is None:
             return _closed_report([f"unknown reason_code: {finding['reason_code']}"], rubric)
-        merged = {**finding, **definition}
+        merged = {
+            "reason_code": definition["reason_code"],
+            "stage": definition["stage"],
+            "severity": definition["severity"],
+            "block_id": finding.get("block_id"),
+            "root_lever": definition["root_lever"],
+            "remedy_id": definition["remedy_id"],
+        }
         merged["finding_index"] = index
         expanded.append(merged)
 
@@ -207,7 +237,7 @@ def route_findings(findings: list[dict], rubric: dict[str, Any], attempts: dict 
     )
 
     selected = expanded[0]
-    remedy = _selected_remedy(selected)
+    remedy = _selected_remedy_with_attempt_cap(selected, attempts)
     verdict = "PASS" if remedy["remedy_id"] == "BACKLOG" else remedy["remedy_id"]
 
     return {
