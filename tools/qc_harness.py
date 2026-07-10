@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -277,3 +279,68 @@ def write_report(path: Path, report: dict[str, Any]) -> None:
         except FileNotFoundError:
             pass
         raise
+
+
+def load_json(path: Path) -> Any:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _parse_json_arg(raw: str, label: str) -> Any:
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid {label} JSON") from exc
+
+
+def validate_cli(rubric_path: Path) -> list[str]:
+    rubric = load_json(rubric_path)
+    return validate_rubric(rubric)
+
+
+def route_cli(rubric_path: Path, findings_raw: str, attempts_raw: str | None, out_path: Path) -> int:
+    rubric: dict[str, Any] | None = None
+    try:
+        rubric = load_json(rubric_path)
+        findings = _parse_json_arg(findings_raw, "findings")
+        attempts = _parse_json_arg(attempts_raw, "attempts") if attempts_raw is not None else {}
+        if not isinstance(attempts, dict):
+            raise ValueError("attempts must be a dict")
+        report = route_findings(findings, rubric, attempts)
+        write_report(out_path, report)
+        return 1 if report.get("validation_errors") else 0
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        report = _closed_report([str(exc)], rubric)
+        write_report(out_path, report)
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="qc_harness")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    validate_parser = subparsers.add_parser("validate")
+    validate_parser.add_argument("--rubric", required=True)
+    route_parser = subparsers.add_parser("route")
+    route_parser.add_argument("--rubric", required=True)
+    route_parser.add_argument("--findings", required=True)
+    route_parser.add_argument("--attempts")
+    route_parser.add_argument("--out", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "validate":
+            errors = validate_cli(Path(args.rubric))
+            if errors:
+                print("\n".join(errors), file=sys.stderr)
+                return 1
+            return 0
+        if args.command == "route":
+            return route_cli(Path(args.rubric), args.findings, args.attempts, Path(args.out))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

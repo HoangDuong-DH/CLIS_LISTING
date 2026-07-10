@@ -6,5 +6,6 @@ TRƯỚC HẾT §0 KHOÁ DỪNG, rồi NGUYÊN VĂN đúng §PASS được yêu 
 như dán prompt đó vào chat: không rút gọn, không thêm luật. Context ngành
 đọc từ knowledge\OBJECTION_LIBRARY* + SHOP_PORTFOLIO_MAP*. Output ghi vào
 listings\{id}\ (pass 0-R/0-P → knowledge\). Tuân invariants
-AGENTS.md — mọi verdict trích số, thiếu số hạ bảo thủ; giá/positioning/KILL
-= chỉ đề xuất, NGƯỜI quyết.'''
+CLAUDE.md — mọi verdict trích số, thiếu số hạ bảo thủ; giá/positioning/KILL
+= chỉ đề xuất, NGƯỜI quyết.
+'''

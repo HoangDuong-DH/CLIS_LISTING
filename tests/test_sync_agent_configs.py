@@ -130,6 +130,77 @@ class SyncAgentConfigsTests(unittest.TestCase):
         ):
             self.assertIn(phrase, pipeline)
 
+    def test_operator_docs_name_policy_and_qc_contracts(self):
+        pipeline = (ROOT / "knowledge" / "RENDER_PIPELINE_v1.md").read_text(encoding="utf-8")
+
+        self.assertIn("knowledge\\visual_harness\\policy.json", pipeline)
+        self.assertIn("tools\\qc_harness.py", pipeline)
+        self.assertIn("run_report.json", pipeline)
+
+    def test_operator_docs_lock_exact_harness_commands_and_gates(self):
+        docs = "\n".join(
+            [
+                (ROOT / "CLAUDE.md").read_text(encoding="utf-8"),
+                (ROOT / "AGENTS.md").read_text(encoding="utf-8"),
+                (ROOT / "knowledge" / "RENDER_PIPELINE_v1.md").read_text(encoding="utf-8"),
+                (ROOT / "RENDER_PIPELINE_TECH_REVIEW.md").read_text(encoding="utf-8"),
+            ]
+        )
+        required = (
+            "python tools\\visual_harness.py validate --root knowledge\\visual_harness",
+            "python tools\\visual_harness.py intake --root knowledge\\visual_harness --record '{...}' --image-root <PATH>",
+            "python tools\\visual_harness.py observe --root knowledge\\visual_harness --record '{...}'",
+            "python tools\\visual_harness.py promote --root knowledge\\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active",
+            "python tools\\resolve_art_direction.py --pack listings\\{id}\\pack\\pack_render.json --out listings\\{id}\\pack\\pack_render_art.json",
+            "python tools\\pack_lint.py --pack listings\\{id}\\pack\\pack_render_art.json --src listings\\{id}\\raw",
+            "python tools\\render_farm.py --listing-dir listings\\{id} --dry-run",
+            "python tools\\render_farm.py --listing-dir listings\\{id} --timeout-sec 1200",
+            "python tools\\upscale_final.py {id}",
+            "python tools\\preqc_sheet.py {id}",
+            "python tools\\qc_harness.py validate --rubric knowledge\\visual_harness\\qc_rubric.json",
+            "python tools\\qc_harness.py route --rubric knowledge\\visual_harness\\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\\{id}\\qc\\qc_report.json",
+            "policy states OBSERVED|CANDIDATE|SHADOW|ACTIVE|QUARANTINED",
+            "ACTIVE requires --approve-active and human approval",
+            "render true requires exact human phrase",
+            "human posts Shopee only after qc-judge PASS",
+            "classification no crop/warp",
+            "K=1 live pilot gate",
+            "run_report.json",
+        )
+
+        for phrase in required:
+            self.assertIn(phrase, docs)
+
+    def test_agent_source_and_mirrors_lock_operator_commands(self):
+        source = json.loads((ROOT / "agents" / "source" / "agents.json").read_text(encoding="utf-8"))
+        canonical = "\n".join(
+            line
+            for agent in source["agents"]
+            for line in (
+                agent.get("instructions", [])
+                if isinstance(agent.get("instructions", []), list)
+                else [agent.get("instructions", "")]
+            )
+        )
+
+        for rel in (
+            ".claude/agents/visual-curator.md",
+            ".codex/agents/visual-curator.toml",
+            ".claude/agents/render-inspector.md",
+            ".codex/agents/render-inspector.toml",
+            ".claude/agents/qc-judge.md",
+            ".codex/agents/qc-judge.toml",
+        ):
+            mirror = (ROOT / rel).read_text(encoding="utf-8")
+            for phrase in (
+                "python tools\\visual_harness.py validate --root knowledge\\visual_harness",
+                "python tools\\visual_harness.py intake --root knowledge\\visual_harness --record '{...}' --image-root <PATH>",
+                "python tools\\visual_harness.py promote --root knowledge\\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active",
+                "python tools\\qc_harness.py route --rubric knowledge\\visual_harness\\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\\{id}\\qc\\qc_report.json",
+            ):
+                self.assertIn(phrase, canonical)
+                self.assertIn(phrase, mirror)
+
     def test_visual_curator_contains_semantic_guardrails_in_source_and_mirrors(self):
         source = json.loads((ROOT / "agents" / "source" / "agents.json").read_text(encoding="utf-8"))
         visual_curator = next(agent for agent in source["agents"] if agent["name"] == "visual-curator")

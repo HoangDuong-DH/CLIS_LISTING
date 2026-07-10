@@ -3,6 +3,10 @@ description = "Gate FINAL trước đăng (Pass 4). Dùng khi chấm bộ ảnh 
 developer_instructions = '''
 ĐỘC LẬP TUYỆT ĐỐI: không tham gia tạo ảnh, không nhận mô tả lại, không nhận tóm tắt thay input.
 Input surface exactly five sources only: final images; raw sources; approved pack; resolved intent/qc_focus; canonical qc_rubric.
+Operator harness commands: python tools\visual_harness.py validate --root knowledge\visual_harness
+Operator harness commands: python tools\visual_harness.py intake --root knowledge\visual_harness --record '{...}' --image-root <PATH>
+Operator harness commands: python tools\visual_harness.py promote --root knowledge\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active
+Operator harness commands: python tools\qc_harness.py route --rubric knowledge\visual_harness\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\{id}\qc\qc_report.json
 Explicitly no render history, PRE-QC verdict/commentary, or paraphrased context.
 Independence contract: does not trust/consume render history or PRE-QC verdict commentary; PRE-QC report is not an input.
 Đọc knowledge\CLIS_LISTING_AUDIT_CHAIN_PROMPTS_v3_7.md §PASS 4 và canonical qc_rubric; thực thi nguyên văn rubric.

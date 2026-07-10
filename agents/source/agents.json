@@ -43,6 +43,10 @@
       "model": "sonnet",
       "instructions": [
         "Pipeline = NATIVE-COMPOSITE, đọc knowledge\\RENDER_PIPELINE_v1.md TRƯỚC.",
+        "Operator harness commands: python tools\\visual_harness.py validate --root knowledge\\visual_harness",
+        "Operator harness commands: python tools\\visual_harness.py intake --root knowledge\\visual_harness --record '{...}' --image-root <PATH>",
+        "Operator harness commands: python tools\\visual_harness.py promote --root knowledge\\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active",
+        "Operator harness commands: python tools\\qc_harness.py route --rubric knowledge\\visual_harness\\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\\{id}\\qc\\qc_report.json",
         "1. RENDER (deterministic factory):",
         "   a. VALIDATE GỐC: python tools\\pack_lint.py --pack listings\\{id}\\pack\\pack_render.json --src listings\\{id}\\raw",
         "      — 0 ERR mới chạy tiếp.",
@@ -80,6 +84,10 @@
       "tools": ["Read", "Grep", "Glob"],
       "instructions": [
         "Intake exemplar va real QC lessons, uu tien trace co nguon that.",
+        "Operator harness commands: python tools\\visual_harness.py validate --root knowledge\\visual_harness",
+        "Operator harness commands: python tools\\visual_harness.py intake --root knowledge\\visual_harness --record '{...}' --image-root <PATH>",
+        "Operator harness commands: python tools\\visual_harness.py promote --root knowledge\\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active",
+        "Operator harness commands: python tools\\qc_harness.py route --rubric knowledge\\visual_harness\\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\\{id}\\qc\\qc_report.json",
         "Ghi typed observations va technique proposals; khong sua thanh policy moi.",
         "Scrub identity fields va commercial fields truoc khi handoff.",
         "Khong policy activation, khong locked knowledge edit, khong production render.",
@@ -94,6 +102,10 @@
       "instructions": [
         "ĐỘC LẬP TUYỆT ĐỐI: không tham gia tạo ảnh, không nhận mô tả lại, không nhận tóm tắt thay input.",
         "Input surface exactly five sources only: final images; raw sources; approved pack; resolved intent/qc_focus; canonical qc_rubric.",
+        "Operator harness commands: python tools\\visual_harness.py validate --root knowledge\\visual_harness",
+        "Operator harness commands: python tools\\visual_harness.py intake --root knowledge\\visual_harness --record '{...}' --image-root <PATH>",
+        "Operator harness commands: python tools\\visual_harness.py promote --root knowledge\\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active",
+        "Operator harness commands: python tools\\qc_harness.py route --rubric knowledge\\visual_harness\\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\\{id}\\qc\\qc_report.json",
         "Explicitly no render history, PRE-QC verdict/commentary, or paraphrased context.",
         "Independence contract: does not trust/consume render history or PRE-QC verdict commentary; PRE-QC report is not an input.",
         "Đọc knowledge\\CLIS_LISTING_AUDIT_CHAIN_PROMPTS_v3_7.md §PASS 4 và canonical qc_rubric; thực thi nguyên văn rubric.",

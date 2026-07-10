@@ -411,11 +411,57 @@ def validate_cli(root):
     return errors
 
 
+def _parse_json_arg(raw, label):
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("invalid %s JSON" % label) from exc
+
+
+def intake_cli(root, record_raw, image_root):
+    root_path = Path(root)
+    registry_path = root_path / "exemplars.json"
+    registry = load_json(registry_path)
+    record = _parse_json_arg(record_raw, "record")
+    updated = intake_exemplar(registry, record, image_root)
+    write_json_atomic(registry_path, updated)
+
+
+def observe_cli(root, record_raw):
+    root_path = Path(root)
+    observations_path = root_path / "observations.json"
+    observations = load_json(observations_path)
+    record = _parse_json_arg(record_raw, "record")
+    updated = append_observation(observations, record)
+    write_json_atomic(observations_path, updated)
+
+
+def promote_cli(root, rule_id, state, approve_active):
+    root_path = Path(root)
+    policy_path = root_path / "policy.json"
+    policy = load_json(policy_path)
+    observations = load_json(root_path / "observations.json")
+    updated = promote_rule(policy, rule_id, observations, state, human_approved=approve_active)
+    write_json_atomic(policy_path, updated)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="visual_harness")
     subparsers = parser.add_subparsers(dest="command", required=True)
     validate_parser = subparsers.add_parser("validate")
     validate_parser.add_argument("--root", required=True)
+    intake_parser = subparsers.add_parser("intake")
+    intake_parser.add_argument("--root", required=True)
+    intake_parser.add_argument("--record", required=True)
+    intake_parser.add_argument("--image-root", required=True)
+    observe_parser = subparsers.add_parser("observe")
+    observe_parser.add_argument("--root", required=True)
+    observe_parser.add_argument("--record", required=True)
+    promote_parser = subparsers.add_parser("promote")
+    promote_parser.add_argument("--root", required=True)
+    promote_parser.add_argument("--rule-id", required=True)
+    promote_parser.add_argument("--state", required=True, choices=("SHADOW", "ACTIVE", "QUARANTINED"))
+    promote_parser.add_argument("--approve-active", action="store_true")
     args = parser.parse_args(argv)
 
     try:
@@ -424,6 +470,12 @@ def main(argv=None):
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 return 1
+        elif args.command == "intake":
+            intake_cli(args.root, args.record, args.image_root)
+        elif args.command == "observe":
+            observe_cli(args.root, args.record)
+        elif args.command == "promote":
+            promote_cli(args.root, args.rule_id, args.state, args.approve_active)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

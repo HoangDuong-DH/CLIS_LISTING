@@ -30,12 +30,12 @@
 - WHY thử: giữ **nhãn pixel-exact** (paste nguyên ảnh raw).
 - TRADEOFF/LIMIT: ảnh **phẳng, cut-out, kém hoà** (perspective/ánh sáng chai ≠ scene). Thua ChatGPT trực tiếp.
 
-### 1.3 Native image-edit (`tools/gpt-image-2-composite` HIỆN TẠI) — ĐANG DÙNG
-- Ép codex dùng `image_gen` **NATIVE edit-mode**, truyền ảnh raw làm **input image** (y như upload ảnh
+### 1.3 Native image-edit (`tools/gpt_image_2_composite.py` HIỆN TẠI) — ĐANG DÙNG
+- Ép codex dùng `image_gen` **NATIVE edit-mode**, truyền ảnh raw làm **input image thật qua `codex exec --image`** (y như upload ảnh
   vào ChatGPT rồi bảo tạo). Render **toàn ảnh (chai + scene + text) trong 1 pass native**. Cấm code-paste.
-- Cơ chế: worker gọi `bash gpt-image-2-composite "<prompt>" <out> --size WxH --input raw1 --input raw2…`
-  → script copy input vào workdir tạm → `codex exec -s workspace-write -C <workdir>` với prompt bắt
-  image_gen native edit → lấy out.png → copy ra output path.
+- Cơ chế: worker gọi Python backend `python tools/gpt_image_2_composite.py "<prompt>" <out> --size WxH --input raw1 --input raw2…`
+  → script copy input vào workdir tạm → `codex exec --image prod1.png ... -s workspace-write -C <workdir>`
+  với prompt bắt image_gen native edit → lấy out.png → copy ra output path. Không phụ thuộc `bash` PATH.
 - WHY: chất lượng = **tầm ChatGPT trực tiếp** (hoà, phản chiếu, DoF, sắc nét) — đúng thứ user thấy khi
   đẩy prompt+ảnh thẳng vào ChatGPT.
 - **TRADEOFF QUAN TRỌNG (cần senior dev soi):** native edit **RE-RENDER nhãn** → **~90% giống, KHÔNG
@@ -85,7 +85,10 @@ Tính năng:
   → nguồn cho GATE NGƯỜI #2.
 - **Multi-listing**: `--listing-dir X` (lặp) hoặc `--jobs jobs.json` (list listing-dir) → 1 queue nuốt
   nhiều listing.
-- **Direct backend**: worker gọi thẳng `bash gpt-image-2-composite …`, KHÔNG qua thêm lớp agent.
+- **Direct backend**: worker gọi thẳng Python backend `tools/gpt_image_2_composite.py …`, KHÔNG qua thêm lớp agent.
+- **Safety**: real run tạo `.render.lock`, snapshot backend/pack/farm vào `render_runs/{run_id}`, manifest ghi
+  backend_hash/farm_hash/codex_version/input_flag. Subprocess có timeout; DONE chỉ khi output PNG hợp lệ
+  và aspect khớp requested size.
 - **Worker cơ học**: chỉ đọc task đã compile → gọi backend → lưu. Không tự hiểu lại pack (điều kiện để
   hạ reasoning_effort an toàn).
 
@@ -103,9 +106,17 @@ Tính năng:
   · output WxH · `source_images` (file tồn tại trong raw; RỖNG = WARN vì composite sẽ bịa nhãn) · variants list.
   Exit≠0 nếu ERR. WHY: pack nào vào farm cũng cùng shape, chặn lỗi sớm trước khi tốn render.
 - **`source_images`**: pack-builder phải map mỗi `source_refs` SKU → file raw thật (vd R1 "Sả Chanh 500ml"
-  → "SẢ CHANH 500ML.png"). Đây là input cho native edit. Populate bằng script (pilot) — pack-builder agent
-  đã được yêu cầu tự làm cho listing sau.
+  → "SẢ CHANH 500ML.png"). Nếu pack source còn upload-name/suffix thì chạy `tools/normalize_sources.py`
+  trước lint/render. Đây là input cho native edit.
 - **`pack_render.json`**: bản pack 1-variant/block (bộ ảnh chính), tách khỏi pack.json (giữ full variants A/B).
+- **`tools/resolve_art_direction.py`**: lớp aesthetic execution append-only. Script đọc `pack_render.json`,
+  giữ nguyên nội dung/claim/text/source/negative/variants, infer visual archetype từ prompt đã duyệt
+  (premium-clean, problem-solution, sensory-closeup, family-safe, instructional, trust-proof, combo-value,
+  range-catalog), rồi xuất `pack_render_art.json` với `art_direction` + đoạn ART DIRECTION trong prompt.
+  WHY: user đã chốt não marketing/insight nằm trong pack; Codex chỉ tối ưu bố cục, ánh sáng, camera,
+  props, hierarchy, thumbnail readability và aesthetic negative để native edit ra ảnh đẹp hơn.
+  SAFETY: `render_farm --listing-dir` chỉ ưu tiên `pack_render_art.json` nếu file này mới bằng/mới hơn
+  `pack_render.json`; art pack cũ hơn thì tự quay về pack gốc để tránh render bằng prompt stale.
 
 ---
 
@@ -123,10 +134,13 @@ Tính năng:
 ## 5. SYNC KIẾN TRÚC (bake — để listing sau tự kế thừa)
 Đã sửa đồng bộ:
 - `knowledge/RENDER_PIPELINE_v1.md` — doc pipeline (contract, manifest, adaptive, gate, giới hạn).
-- `.claude/agents/render-inspector.md` — bỏ flow text-only cũ → pack_lint → farm dry-run → "chạy thật"
-  → farm adaptive+resume → upscale → preqc_sheet.
-- `.claude/agents/pack-builder.md` — bắt buộc populate source_images + chạy pack_lint 0-ERR.
-- `CLAUDE.md` — trỏ pipeline mới.
+- `agents/source/agents.json` — source of truth agent config; sinh mirror `.claude/agents/*` + `.codex/agents/*`
+  bằng `python tools/sync_agent_configs.py`.
+- `.claude/agents/render-inspector.md` + `.codex/agents/render-inspector.toml` — bỏ flow text-only cũ →
+  pack_lint → resolve_art_direction → pack_lint art → farm dry-run → "chạy thật" → farm adaptive+resume → upscale → preqc_sheet.
+- `.claude/agents/pack-builder.md` + `.codex/agents/pack-builder.toml` — bắt buộc populate source_images,
+  normalize khi cần, chạy pack_lint 0-ERR.
+- `CLAUDE.md` + `AGENTS.md` — trỏ pipeline mới.
 - **`knowledge/CLIS_LISTING_AUDIT_CHAIN_PROMPTS_v3_7.md` = BẢN KHOÁ, KHÔNG sửa** (doctrine compliance);
   cơ chế render mới sống ở agent + RENDER_PIPELINE_v1, không đụng chain.
 
@@ -135,11 +149,19 @@ Tính năng:
 ## 6. QUY TRÌNH CUỐI (deterministic)
 ```
 listing-auditor → pack-builder (pack + source_images) → pack_lint (contract)
+→ resolve_art_direction (aesthetic execution, append-only) → pack_lint art
 → render_farm --dry-run (manifest, 0 render) → NGƯỜI gõ "chạy thật"
 → render_farm (adaptive K + retry + resume, native backend) → upscale_final
 → preqc_sheet → render-inspector PRE-QC → qc-judge (Pass 4) → NGƯỜI đăng
 ```
 Gate giữ nguyên: dry-run+"chạy thật", compliance ceiling, PRE-QC side-by-side, qc PASS mới READY, người đăng.
+
+### 6.1 Operator commands locked
+- Visual harness: `python tools\visual_harness.py validate --root knowledge\visual_harness`; `python tools\visual_harness.py intake --root knowledge\visual_harness --record '{...}' --image-root <PATH>`; `python tools\visual_harness.py observe --root knowledge\visual_harness --record '{...}'`; `python tools\visual_harness.py promote --root knowledge\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active`.
+- Policy: `knowledge\visual_harness\policy.json`; policy states OBSERVED|CANDIDATE|SHADOW|ACTIVE|QUARANTINED; ACTIVE requires --approve-active and human approval.
+- Render commands: `python tools\resolve_art_direction.py --pack listings\{id}\pack\pack_render.json --out listings\{id}\pack\pack_render_art.json`; `python tools\pack_lint.py --pack listings\{id}\pack\pack_render_art.json --src listings\{id}\raw`; `python tools\render_farm.py --listing-dir listings\{id} --dry-run`; render true requires exact human phrase "chạy thật"; `python tools\render_farm.py --listing-dir listings\{id} --timeout-sec 1200`; `python tools\upscale_final.py {id}`; `python tools\preqc_sheet.py {id}`.
+- QC commands: `python tools\qc_harness.py validate --rubric knowledge\visual_harness\qc_rubric.json`; `python tools\qc_harness.py route --rubric knowledge\visual_harness\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\{id}\qc\qc_report.json`.
+- QC/router contract: one selected remedy, two rerender cap, malformed report = HOLD, classification no crop/warp, prechecks before rerender, run_report.json/manifest provenance. K=1 live pilot gate before parallel Codex production; human posts Shopee only after qc-judge PASS.
 
 ---
 
@@ -151,9 +173,9 @@ Gate giữ nguyên: dry-run+"chạy thật", compliance ceiling, PRE-QC side-by-
 3. **`model_reasoning_effort` config key CHƯA verify** — cần `codex exec --help`.
 4. **Trần rate-limit ChatGPT sub không rõ** — governor đo bằng heuristic; nhiều farm chung account = chung trần.
 5. **Upscale = interpolation**, không phải chi tiết thật.
-6. **Manifest single-machine**, không distributed lock.
-7. **RACE CONDITION đã gặp thật**: sửa backend/pack GIỮA lúc farm đang gọi → hỏng render (bash đọc file dở).
-   Luật vận hành: cấm sửa tool khi farm chạy. Chưa có file-lock cứng — hiện dựa kỷ luật.
+6. **Manifest single-machine**, không distributed lock đa máy. Single-machine đã có `.render.lock`.
+7. **RACE CONDITION đã gặp thật**: sửa backend/pack GIỮA lúc farm đang gọi → hỏng render. Mitigation hiện tại:
+   real run snapshot backend/pack/farm + lock; vẫn cấm sửa source vận hành khi farm chạy.
 8. **Chi phí**: mỗi ảnh native ~4-5 phút + ~50k codex token (quota ChatGPT). 1 listing ~12 ảnh. Nhiều
    listing = quota nặng; trần là ChatGPT plan, không phải tiền API.
 9. **Chưa chạy real end-to-end đủ 12 ảnh với input đúng** — mới validate block 01 (PASS). Pilot chờ "chạy thật".
@@ -162,9 +184,12 @@ Gate giữ nguyên: dry-run+"chạy thật", compliance ceiling, PRE-QC side-by-
 
 ## 8. FILE CẦN REVIEW
 ```
-tools/gpt-image-2-composite   # backend native edit (bash) — LÕI, review kỹ mục 1
+tools/gpt_image_2_composite.py # backend native edit qua codex exec --image — LÕI, review kỹ mục 1
 tools/render_farm.py          # factory v2 — review mục 2 (manifest/governor/resume)
 tools/pack_lint.py            # contract validator
+tools/normalize_sources.py    # remap upload-name -> raw basename
+tools/resolve_art_direction.py # aesthetic resolver: pack_render.json -> pack_render_art.json
+tools/sync_agent_configs.py   # sinh .claude + .codex agent configs từ agents/source/agents.json
 tools/upscale_final.py        # LANCZOS upscale
 tools/preqc_sheet.py          # PRE-QC contact-sheet
 tools/img_loop_v0_1.py        # single-render gốc (giữ)

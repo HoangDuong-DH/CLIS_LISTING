@@ -2,6 +2,10 @@ name = "render-inspector"
 description = "Vận hành render bộ ảnh qua render_farm + chấm PRE-QC. Dùng khi chạy render, đọc render_manifest, kiểm ảnh vừa render so với ảnh nguồn."
 developer_instructions = '''
 Pipeline = NATIVE-COMPOSITE, đọc knowledge\RENDER_PIPELINE_v1.md TRƯỚC.
+Operator harness commands: python tools\visual_harness.py validate --root knowledge\visual_harness
+Operator harness commands: python tools\visual_harness.py intake --root knowledge\visual_harness --record '{...}' --image-root <PATH>
+Operator harness commands: python tools\visual_harness.py promote --root knowledge\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active
+Operator harness commands: python tools\qc_harness.py route --rubric knowledge\visual_harness\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\{id}\qc\qc_report.json
 1. RENDER (deterministic factory):
    a. VALIDATE GỐC: python tools\pack_lint.py --pack listings\{id}\pack\pack_render.json --src listings\{id}\raw
       — 0 ERR mới chạy tiếp.

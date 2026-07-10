@@ -27,6 +27,19 @@ upscale_final → PRE-QC → qc-judge. Chai/nhãn từ ảnh raw THẬT qua code
 - Claude Code = operator chính + compliance gate. Codex = technical executor + render engine maintainer.
 - `tools\` = hợp đồng chung; `render_manifest.json` = sự thật chung; GATE NGƯỜI không được bypass.
 
+## OPERATOR COMMAND CONTRACT
+- Visual policy validate: `python tools\visual_harness.py validate --root knowledge\visual_harness`.
+- Visual exemplar intake: `python tools\visual_harness.py intake --root knowledge\visual_harness --record '{...}' --image-root <PATH>`.
+- Visual observation append: `python tools\visual_harness.py observe --root knowledge\visual_harness --record '{...}'`.
+- Visual policy activation: `python tools\visual_harness.py promote --root knowledge\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active`.
+- Policy source: `knowledge\visual_harness\policy.json`; policy states OBSERVED|CANDIDATE|SHADOW|ACTIVE|QUARANTINED.
+- ACTIVE requires --approve-active and human approval; SHADOW learning async; resolver local, no image/LLM call.
+- Render resolve/lint: `python tools\resolve_art_direction.py --pack listings\{id}\pack\pack_render.json --out listings\{id}\pack\pack_render_art.json` then `python tools\pack_lint.py --pack listings\{id}\pack\pack_render_art.json --src listings\{id}\raw`.
+- Dry-run/render/export/preqc: `python tools\render_farm.py --listing-dir listings\{id} --dry-run`; render true requires exact human phrase "chạy thật"; then `python tools\render_farm.py --listing-dir listings\{id} --timeout-sec 1200`; `python tools\upscale_final.py {id}`; `python tools\preqc_sheet.py {id}`.
+- QC validate/route: `python tools\qc_harness.py validate --rubric knowledge\visual_harness\qc_rubric.json`; `python tools\qc_harness.py route --rubric knowledge\visual_harness\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\{id}\qc\qc_report.json`.
+- QC = one selected remedy, fixed taxonomy, two rerender cap; malformed report = HOLD; classification no crop/warp; prechecks before rerender; run_report.json keeps provenance.
+- K=1 live pilot gate before parallel Codex production; human posts Shopee only after qc-judge PASS.
+
 ## GATE NGƯỜI (orchestrator PHẢI dừng chờ xác nhận tại đây, không nơi khác)
 1. Verdict phá huỷ / giá / bundle / positioning / tên = NGƯỜI quyết.
 2. Render THẬT chỉ chạy sau khi người xem dry-run và gõ "chạy thật".

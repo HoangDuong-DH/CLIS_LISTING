@@ -20,6 +20,26 @@
   remains accepted, but parallel Codex requires explicit `--allow-parallel-codex` and must not be used until artifact
   isolation is proven on that host.
 
+## OPERATOR COMMANDS — CANONICAL
+- Visual harness source root = `knowledge\visual_harness`; policy source = `knowledge\visual_harness\policy.json`.
+- Validate visual harness: `python tools\visual_harness.py validate --root knowledge\visual_harness`.
+- Intake exemplar: `python tools\visual_harness.py intake --root knowledge\visual_harness --record '{...}' --image-root <PATH>`.
+- Observe lesson: `python tools\visual_harness.py observe --root knowledge\visual_harness --record '{...}'`.
+- Promote/activate policy: `python tools\visual_harness.py promote --root knowledge\visual_harness --rule-id <RULE_ID> --state ACTIVE --approve-active`.
+- Policy states OBSERVED|CANDIDATE|SHADOW|ACTIVE|QUARANTINED; precedence is explicit state + selector match + conflict check. ACTIVE requires --approve-active and human approval; no bypass of evidence/transition rules.
+- Shadow learning async: intake/observe/propose may happen outside the render gate. Production resolver reads local ACTIVE policy only and makes no image/LLM call.
+- Resolve local policy: `python tools\resolve_art_direction.py --pack listings\{id}\pack\pack_render.json --out listings\{id}\pack\pack_render_art.json`.
+- Lint art pack: `python tools\pack_lint.py --pack listings\{id}\pack\pack_render_art.json --src listings\{id}\raw`.
+- Dry-run gate: `python tools\render_farm.py --listing-dir listings\{id} --dry-run` writes `render_manifest.json`; render true requires exact human phrase "chạy thật".
+- Render true: `python tools\render_farm.py --listing-dir listings\{id} --timeout-sec 1200`; run provenance includes `run_report.json` where available plus manifest/task hashes.
+- Export and PRE-QC: `python tools\upscale_final.py {id}` then `python tools\preqc_sheet.py {id}`.
+- QC validate: `python tools\qc_harness.py validate --rubric knowledge\visual_harness\qc_rubric.json`.
+- QC route: `python tools\qc_harness.py route --rubric knowledge\visual_harness\qc_rubric.json --findings '{...}' --attempts '{...}' --out listings\{id}\qc\qc_report.json`.
+- QC contract: one selected remedy only, fixed remedy taxonomy, one-action QC/two cap, malformed report = HOLD, prechecks before rerender, final qc uses `tools\qc_harness.py` output and qc-judge PASS before posting.
+- Classification no crop/warp: classification/view changes cannot crop, warp, or fabricate product/label source truth.
+- K=1 live pilot gate: default Codex native stays serialized until a human-gated parallel pilot proves per-session artifact isolation.
+- Human gates unchanged: policy ACTIVE approval is human gated; render true requires "chạy thật"; human posts Shopee only after qc-judge PASS.
+
 ## QUY TRÌNH (per listing) — DETERMINISTIC RENDER FACTORY
 1. pack-builder: pack source + **POPULATE source_images** (map source_refs SKU → file raw thật).
    Nếu source dùng upload-name/suffix, chạy `tools/normalize_sources.py` để xuất pack.json +

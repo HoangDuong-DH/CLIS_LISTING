@@ -603,6 +603,185 @@ class VisualHarnessTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0)
 
+    def write_visual_root(self, root):
+        (root / "exemplars.json").write_text(
+            json.dumps({"schema_version": "1.0.0", "exemplars": []}),
+            encoding="utf-8",
+        )
+        (root / "observations.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0.0",
+                    "observations": [
+                        {
+                            "observation_id": "o1",
+                            "listing_id": "1",
+                            "block_id": "02",
+                            "source_hash": "a",
+                            "root_incident": "props",
+                        },
+                        {
+                            "observation_id": "o2",
+                            "listing_id": "2",
+                            "block_id": "02",
+                            "source_hash": "b",
+                            "root_incident": "props",
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (root / "techniques.json").write_text(
+            json.dumps({"schema_version": "1.0.0", "techniques": []}),
+            encoding="utf-8",
+        )
+        (root / "policy.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0.0",
+                    "rules": [
+                        {
+                            "rule_id": "r1",
+                            "state": "SHADOW",
+                            "selector": {"technique_id": "t1"},
+                            "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
+                            "evidence_ids": ["o1", "o2"],
+                            "human_approved": False,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def test_intake_cli_hashes_image_and_writes_exemplars_atomically(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.write_visual_root(root)
+            image_root = root / "images"
+            image_root.mkdir()
+            (image_root / "good.png").write_bytes(b"png-fixture")
+            record = {
+                "exemplar_id": "ex-1",
+                "kind": "POSITIVE",
+                "image_path": "good.png",
+                "context": {"section": "gallery"},
+                "allowed_transfer": ["lighting"],
+                "scrub_status": {"identity": "NON_TRANSFERABLE"},
+            }
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "tools/visual_harness.py",
+                    "intake",
+                    "--root",
+                    str(root),
+                    "--record",
+                    json.dumps(record),
+                    "--image-root",
+                    str(image_root),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads((root / "exemplars.json").read_text(encoding="utf-8"))
+            self.assertEqual("ex-1", data["exemplars"][0]["exemplar_id"])
+            self.assertEqual(hashlib.sha256(b"png-fixture").hexdigest(), data["exemplars"][0]["file_hash"])
+            self.assertFalse(any(child.name.startswith("exemplars.json.") for child in root.iterdir()))
+
+    def test_observe_cli_appends_observation_atomically(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.write_visual_root(root)
+            record = {
+                "observation_id": "o3",
+                "listing_id": "3",
+                "block_id": "04",
+                "source_hash": "c",
+                "root_incident": "lighting",
+            }
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "tools/visual_harness.py",
+                    "observe",
+                    "--root",
+                    str(root),
+                    "--record",
+                    json.dumps(record),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads((root / "observations.json").read_text(encoding="utf-8"))
+            self.assertEqual(["o1", "o2", "o3"], [item["observation_id"] for item in data["observations"]])
+            self.assertFalse(any(child.name.startswith("observations.json.") for child in root.iterdir()))
+
+    def test_promote_cli_requires_human_active_approval_and_preserves_policy_on_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.write_visual_root(root)
+            before = (root / "policy.json").read_bytes()
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "tools/visual_harness.py",
+                    "promote",
+                    "--root",
+                    str(root),
+                    "--rule-id",
+                    "r1",
+                    "--state",
+                    "ACTIVE",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("human approval", result.stderr)
+            self.assertEqual(before, (root / "policy.json").read_bytes())
+            self.assertFalse(any(child.name.startswith("policy.json.") for child in root.iterdir()))
+
+    def test_promote_cli_activates_only_with_approval(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.write_visual_root(root)
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "tools/visual_harness.py",
+                    "promote",
+                    "--root",
+                    str(root),
+                    "--rule-id",
+                    "r1",
+                    "--state",
+                    "ACTIVE",
+                    "--approve-active",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            policy = json.loads((root / "policy.json").read_text(encoding="utf-8"))
+            self.assertEqual("ACTIVE", policy["rules"][0]["state"])
+            self.assertIs(policy["rules"][0]["human_approved"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

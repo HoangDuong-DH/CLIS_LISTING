@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -191,6 +193,79 @@ class QCHarnessTests(unittest.TestCase):
 
         self.assertEqual("PASS", report["verdict"])
         self.assertEqual("BACKLOG", report["selected_remedy"]["remedy_id"])
+
+    def test_validate_cli_accepts_canonical_rubric(self):
+        result = subprocess.run(
+            [sys.executable, "tools/qc_harness.py", "validate", "--rubric", str(self.rubric_path)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_route_cli_writes_atomic_qc_report_with_attempt_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            report_path = Path(td) / "qc_report.json"
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "tools/qc_harness.py",
+                    "route",
+                    "--rubric",
+                    str(self.rubric_path),
+                    "--findings",
+                    json.dumps(
+                        [
+                            {
+                                "reason_code": "R4.AESTHETIC.STYLE",
+                                "block_id": "02",
+                                "root_lever": "lighting",
+                            }
+                        ]
+                    ),
+                    "--attempts",
+                    json.dumps({"02": 2}),
+                    "--out",
+                    str(report_path),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual("NOT_POSTABLE", report["selected_remedy"]["remedy_id"])
+            self.assertFalse(any(child.name.startswith("qc_report.json.") for child in report_path.parent.iterdir()))
+
+    def test_route_cli_malformed_findings_writes_hold_report_and_returns_nonzero(self):
+        with tempfile.TemporaryDirectory() as td:
+            report_path = Path(td) / "qc_report.json"
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "tools/qc_harness.py",
+                    "route",
+                    "--rubric",
+                    str(self.rubric_path),
+                    "--findings",
+                    "{not-json}",
+                    "--out",
+                    str(report_path),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual("HOLD", report["verdict"])
+            self.assertEqual("HOLD", report["selected_remedy"]["remedy_id"])
+            self.assertTrue(report["validation_errors"])
 
 
 if __name__ == "__main__":
