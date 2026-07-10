@@ -34,7 +34,7 @@ class SyncAgentConfigsTests(unittest.TestCase):
 
         self.assertIn("qc/qc_report.json", qc_contract)
         self.assertIn("does not trust/consume render history or PRE-QC verdict commentary", qc_contract)
-        self.assertIn("resolved intent-qc focus", qc_contract)
+        self.assertIn("resolved intent/qc_focus", qc_contract)
         self.assertIn("R0-R5", qc_contract)
         self.assertIn("truth/compliance/text kill precedence", qc_contract)
         self.assertIn("one selected remedy", qc_contract)
@@ -62,6 +62,59 @@ class SyncAgentConfigsTests(unittest.TestCase):
             self.assertIn("R0-R5", mirror)
             self.assertIn("fixed remedy taxonomy", mirror)
             self.assertIn("malformed report = HOLD", mirror)
+
+    def test_qc_contract_uses_exact_inputs_normalized_schema_and_no_legacy_verdicts(self):
+        source = json.loads((ROOT / "agents" / "source" / "agents.json").read_text(encoding="utf-8"))
+        by_name = {agent["name"]: agent for agent in source["agents"]}
+
+        canonical_render = "\n".join(by_name["render-inspector"]["instructions"])
+        canonical_qc = "\n".join(by_name["qc-judge"]["instructions"])
+        claude_render = (ROOT / ".claude" / "agents" / "render-inspector.md").read_text(encoding="utf-8")
+        codex_render = (ROOT / ".codex" / "agents" / "render-inspector.toml").read_text(encoding="utf-8")
+        claude_qc = (ROOT / ".claude" / "agents" / "qc-judge.md").read_text(encoding="utf-8")
+        codex_qc = (ROOT / ".codex" / "agents" / "qc-judge.toml").read_text(encoding="utf-8")
+        pipeline = (ROOT / "knowledge" / "RENDER_PIPELINE_v1.md").read_text(encoding="utf-8")
+
+        exact_inputs = (
+            "Input surface exactly five sources only: final images; raw sources; approved pack; "
+            "resolved intent/qc_focus; canonical qc_rubric."
+        )
+        qc_schema = (
+            "qc-judge top-level verdict only PASS|HOLD|NOT_POSTABLE; "
+            "selected_remedy only HOLD|RENDER|FRONT_SWAP|TYPESET|PASS|BACKLOG|NOT_POSTABLE."
+        )
+        render_schema = (
+            "PRE-QC readiness status only READY_FOR_QC|HOLD; "
+            "selected_remedy only HOLD|RENDER|FRONT_SWAP|TYPESET|PASS|BACKLOG|NOT_POSTABLE."
+        )
+        excluded_inputs = (
+            "Explicitly no render history, PRE-QC verdict/commentary, or paraphrased context."
+        )
+
+        for text in (canonical_qc, claude_qc, codex_qc):
+            self.assertIn(exact_inputs, text)
+            self.assertIn(excluded_inputs, text)
+            self.assertIn(qc_schema, text)
+            self.assertIn("malformed machine report -> HOLD", text)
+
+        for text in (canonical_render, claude_render, codex_render):
+            self.assertIn(render_schema, text)
+            self.assertIn("malformed machine report -> HOLD", text)
+
+        legacy_strings = (
+            "RE-GENERATE",
+            "FALLBACK",
+            "PASS-thô",
+            "FRONT-SWAP",
+            "RE-RENDER",
+            "PASS /",
+        )
+        for text in (canonical_render, canonical_qc, claude_render, codex_render, claude_qc, codex_qc):
+            for legacy in legacy_strings:
+                self.assertNotIn(legacy, text)
+
+        for legacy in legacy_strings:
+            self.assertNotIn(legacy, pipeline)
 
     def test_render_pipeline_documents_intent_aware_qc_latency_contract(self):
         pipeline = (ROOT / "knowledge" / "RENDER_PIPELINE_v1.md").read_text(encoding="utf-8")

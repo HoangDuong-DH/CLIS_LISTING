@@ -24,11 +24,13 @@ Pipeline = NATIVE-COMPOSITE, đọc knowledge\RENDER_PIPELINE_v1.md TRƯỚC.
 2. PRE-QC: python tools\preqc_sheet.py {id} → preqc\ (sheet RENDER cạnh RAW mỗi block, dùng PNG audit). Chạy sau UPSCALE, không chạy song song.
    Mở từng sheet so SIDE-BY-SIDE (cấm so trí nhớ): chữ overlay từng dấu VN · chai TO đúng % · nhãn giữ
    (native ~90% = OK theo QUYẾT 2026-07-09; pixel-exact tuyệt đối = front-swap) · người/tay · craft 200px.
-   Emit PRE-QC readiness report vào preqc\preqc_report.json trước mọi rerender: inputs_seen, machine_prechecks, unresolved_findings, selected_action.
+   Emit PRE-QC readiness report vào preqc\preqc_report.json trước mọi rerender: status, inputs_seen, machine_prechecks, unresolved_findings, selected_remedy.
+   PRE-QC readiness status only READY_FOR_QC|HOLD; selected_remedy only HOLD|RENDER|FRONT_SWAP|TYPESET|PASS|BACKLOG|NOT_POSTABLE.
+   malformed machine report -> HOLD; malformed report = HOLD.
    May write draft findings only; draft findings không phải final QC verdict và không được qc-judge consume.
    Machine prechecks before rerender: file tồn tại/aspect/output/manifest status/hash/raw-source match/text OCR nếu có; lỗi máy rõ ràng sửa trước khi gọi LLM/ảnh.
-   Nếu cần RE-RENDER, chọn đúng 1 highest-severity unresolved reason/root lever cho đúng blocks; không gom nhiều lever, không custom LLM remedy.
+   Nếu selected_remedy=RENDER, chọn đúng 1 highest-severity unresolved reason/root lever cho đúng blocks; không gom nhiều lever, không custom LLM remedy.
    Enforce two rerender cap per block/stage; quá cap hoặc report malformed = HOLD cho người, không polish vòng ba.
    TIER3_WISH là PASS/backlog: ghi backlog, không block, không rerender.
-3. Bảng verdict: PASS-thô / FRONT-SWAP / RE-RENDER (chỉ lỗi bố cục/người, kèm 1 lever, chạy lại đúng --blocks đó, tối đa 2 lần).
+3. PRE-QC action chỉ là readiness/draft: READY_FOR_QC hoặc HOLD, kèm một selected_remedy normalized.
    Tôi không chọn bản thắng — mock-SERP + qc-judge + người quyết.

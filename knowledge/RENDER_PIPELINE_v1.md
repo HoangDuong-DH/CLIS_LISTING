@@ -8,7 +8,7 @@
   KHÔNG cần OPENAI_API_KEY — chạy trên gói ChatGPT Pro.
 - Chất lượng = tầm ChatGPT trực tiếp. "extra high" như API param cần API key (không dùng) →
   built-in native đã đạt chất lượng đó.
-- Nhãn: native RE-RENDER (~90% giống, KHÔNG pixel-exact). QUYẾT [2026-07-09 · Linh]: chấp nhận
+- Nhãn: native rerender (~90% giống, KHÔNG pixel-exact). QUYẾT [2026-07-09 · Linh]: chấp nhận
   native as-is (nới invariant #5/#6 riêng cho vùng label-render). Listing cần pixel-exact tuyệt đối
   → front-swap dán crop nhãn thật (FRONT_SWAP_SOP v1.1).
 - PRODUCT PROMINENCE: chai phải TO đúng % prompt (hero, legible @200px) — backend ép, tránh SP bé.
@@ -46,19 +46,23 @@
    Upscaler ghi atomic temp→replace để PRE-QC/export không đọc trúng file đang ghi.
 8. PRE-QC: `python tools/preqc_sheet.py {id}` → preqc/ (contact-sheet RENDER cạnh RAW mỗi block, dùng PNG audit) →
    render-inspector so side-by-side. Emit `preqc/preqc_report.json` with readiness + draft findings.
+   PRE-QC readiness status only READY_FOR_QC|HOLD; selected_remedy only HOLD|RENDER|FRONT_SWAP|TYPESET|PASS|BACKLOG|NOT_POSTABLE.
+   malformed machine report -> HOLD.
    machine prechecks before rerender: final/raw file existence, aspect/output, manifest status/hash, source match, and text/OCR where available.
    bounded action: pick one highest-severity unresolved reason/root lever, rerender only the exact blocks with
    `python tools/render_farm.py --listing-dir listings/{id} --blocks '02,03' --force`, max two rerenders per block/stage.
    `TIER3_WISH` = PASS/backlog, not block. shadow learning async: lessons/backlog update outside critical path, never before verdict.
-9. qc-judge (Pass 4) reads only final/raw/approved pack/resolved intent-qc focus/canonical rubric, not render history or PRE-QC commentary.
-   Emit `qc/qc_report.json` plus concise human verdict. Ordered R0-R5; truth/compliance/text kill precedence; one selected remedy from fixed taxonomy.
+9. qc-judge (Pass 4) input surface exactly five sources only: final images; raw sources; approved pack; resolved intent/qc_focus; canonical qc_rubric.
+   Explicitly no render history, PRE-QC verdict/commentary, or paraphrased context.
+   Emit `qc/qc_report.json` plus concise human verdict. qc-judge top-level verdict only PASS|HOLD|NOT_POSTABLE.
+   selected_remedy only HOLD|RENDER|FRONT_SWAP|TYPESET|PASS|BACKLOG|NOT_POSTABLE. Ordered R0-R5; truth/compliance/text kill precedence.
 10. NGƯỜI đăng.
 
 ## INTENT-AWARE QC LATENCY CONTRACT
 - one QC per stage: render-inspector owns PRE-QC readiness/draft after upscale; qc-judge owns final PASS/HOLD after final assets exist.
 - machine prechecks before rerender always run before expensive visual/LLM judgment; obvious CODE/DATA/HAND/TEMPLATE failures stop there.
 - shadow learning async means visual lessons, TIER3_WISH backlog, and rubric proposals never add latency to the production gate.
-- bounded action means one selected remedy, fixed remedy taxonomy, two rerender cap, malformed report = HOLD, and no custom LLM remedy.
+- bounded action means one selected remedy, fixed remedy taxonomy, two rerender cap, malformed machine report -> HOLD, and no custom LLM remedy.
 - Human gates unchanged: dry-run still requires "chạy thật"; posting still requires NGƯỜI after qc-judge PASS toàn bộ.
 
 ## CONTRACT + MANIFEST (điều kiện production)
