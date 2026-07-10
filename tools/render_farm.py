@@ -246,27 +246,23 @@ def resolve_listing_dir(d):
 
 def _priority_risk_value(value):
     if isinstance(value, dict):
-        values = list(value.values())
-    elif isinstance(value, (list, tuple, set)):
-        values = list(value)
-    else:
-        values = [value]
-    text = " ".join(str(v).casefold() for v in values if v is not None)
-    if any(k in text for k in ("critical", "high", "hold", "risk", "claim", "compliance")):
+        value = value.get("risk_level")
+    text = str(value or "").strip().casefold()
+    if text == "critical":
         return 0
-    if any(k in text for k in ("medium", "mid", "review")):
+    if text == "high":
         return 1
-    if any(k in text for k in ("low", "safe", "none")):
+    if text == "medium":
         return 2
-    return 2
+    if text == "low":
+        return 3
+    return 3
 
 def _priority_bool(task, *keys):
     for key in keys:
         if key in task:
             value = task.get(key)
-            if isinstance(value, str):
-                return value.strip().casefold() in ("1", "true", "yes", "y", "co", "có", "present")
-            return bool(value)
+            return value is True
     return False
 
 def _priority_source_count(task):
@@ -278,14 +274,23 @@ def _priority_source_count(task):
                 return 0
     return len(task.get("source_order") or task.get("files") or [])
 
+def _priority_has_text(task):
+    zones = task.get("text_zones")
+    if isinstance(zones, list):
+        return len(zones) > 0
+    mode = task.get("text_mode")
+    if mode is None:
+        return False
+    text = str(mode).strip().casefold()
+    return text in ("overlay", "text", "structured", "has_text", "yes", "true", "1")
+
 def task_priority(task):
-    risk = _priority_risk_value(task.get("risk") or task.get("risk_level") or task.get("risk_class"))
+    risk = _priority_risk_value(task.get("risk_level") or task.get("art_direction") or task.get("risk"))
     section = str(task.get("section") or "").casefold()
     block_id = str(task.get("block") or task.get("block_id") or task.get("id") or task.get("task_id") or "")
     people = _priority_bool(task, "people_present", "has_people", "person_present")
     multi_source = _priority_source_count(task) > 1 or _priority_bool(task, "multi_source")
-    text_mode = str(task.get("text_mode") or task.get("text") or "").casefold()
-    text_rank = 0 if text_mode and text_mode not in ("none", "no", "false", "0") else 1
+    text_rank = 0 if _priority_has_text(task) else 1
     section_rank = 0 if section == "key" else 1
     score = (
         risk * 100
@@ -323,10 +328,12 @@ def tasks_from_pack(pack, src, out, only=None):
                 "listing_id": listing, "pack_path": pack, "block": bid, "delta_i": i,
                 "section": b.get("section"),
                 "risk": b.get("risk"),
-                "risk_level": b.get("risk_level"),
+                "risk_level": b.get("risk_level") or (b.get("art_direction") or {}).get("risk_level"),
                 "people_present": b.get("people_present", b.get("has_people", False)),
                 "source_count": len(b.get("source_images") or []),
                 "text_mode": b.get("text_mode", b.get("text")),
+                "text_zones": b.get("text_zones"),
+                "topology": b.get("topology"),
                 "prompt": prompt, "prompt_hash": sha12(prompt),
                 "source_hash": source_hash,
                 "source_order": [Path(f).name for f in files],

@@ -427,6 +427,69 @@ class RenderFarmTests(unittest.TestCase):
 
         self.assertEqual(before, task)
 
+    def test_task_priority_ignores_prompt_title_negative_and_claim_prose(self):
+        mod = load_render_farm()
+        base = {
+            "task_id": "L1_05_d1",
+            "section": "detail",
+            "block": "05",
+            "risk_level": "low",
+            "people_present": False,
+            "source_count": 1,
+            "text_zones": [],
+        }
+        noisy = {
+            **base,
+            "prompt": "contains claim compliance risk high hold words",
+            "title": "critical risk headline",
+            "negative": "avoid compliance issue",
+            "claims": ["high risk prose"],
+        }
+
+        self.assertEqual(mod.task_priority(base), mod.task_priority(noisy))
+
+    def test_task_priority_invalid_risk_enum_is_not_high(self):
+        mod = load_render_farm()
+        invalid = {
+            "task_id": "L1_01_d1",
+            "section": "key",
+            "block": "01",
+            "risk_level": "high-ish risk prose",
+            "people_present": False,
+            "source_count": 1,
+            "text_zones": [],
+        }
+        high = {
+            **invalid,
+            "task_id": "L1_02_d1",
+            "block": "02",
+            "risk_level": "high",
+        }
+
+        self.assertLess(mod.task_priority(high), mod.task_priority(invalid))
+
+    def test_task_priority_uses_structured_text_zones_not_text_prose(self):
+        mod = load_render_farm()
+        no_overlay = {
+            "task_id": "L1_01_d1",
+            "section": "key",
+            "block": "01",
+            "risk_level": "medium",
+            "people_present": False,
+            "source_count": 1,
+            "text": "overlay words in prose must not count",
+            "text_zones": [],
+        }
+        overlay = {
+            **no_overlay,
+            "task_id": "L1_02_d1",
+            "block": "02",
+            "text": "",
+            "text_zones": [{"id": "headline"}],
+        }
+
+        self.assertLess(mod.task_priority(overlay), mod.task_priority(no_overlay))
+
     def test_tasks_from_pack_carries_structured_priority_fields(self):
         mod = load_render_farm()
         with tempfile.TemporaryDirectory() as td:

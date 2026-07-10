@@ -1,6 +1,7 @@
 import unittest
 import importlib.util
 import json
+import os
 import tempfile
 from pathlib import Path
 
@@ -16,6 +17,13 @@ def load_tool(rel):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def write_pack(path, label):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"listing": "L1", "blocks": [{"id": label, "output": "1000x1000"}]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return data
 
 
 class PortableToolsTests(unittest.TestCase):
@@ -97,6 +105,161 @@ class PortableToolsTests(unittest.TestCase):
 
             self.assertEqual(run_pack.resolve(), path.resolve())
             self.assertEqual([{"id": "new"}], pack["blocks"])
+
+    def test_no_manifest_prefers_fresh_art_pack_over_render_pack(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            base = listing_dir / "pack" / "pack_render.json"
+            art = listing_dir / "pack" / "pack_render_art.json"
+            write_pack(base, "base")
+            write_pack(art, "art")
+            os.utime(base, (100, 100))
+            os.utime(art, (200, 200))
+
+            pack, path = mod.resolve_export_pack(listing_dir)
+
+            self.assertEqual(art.resolve(), path.resolve())
+            self.assertEqual("art", pack["blocks"][0]["id"])
+
+    def test_no_manifest_uses_render_pack_when_art_pack_is_stale(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            legacy = listing_dir / "pack" / "pack.json"
+            base = listing_dir / "pack" / "pack_render.json"
+            art = listing_dir / "pack" / "pack_render_art.json"
+            write_pack(legacy, "legacy")
+            write_pack(base, "base")
+            write_pack(art, "art")
+            os.utime(legacy, (400, 400))
+            os.utime(base, (300, 300))
+            os.utime(art, (200, 200))
+
+            pack, path = mod.resolve_export_pack(listing_dir)
+
+            self.assertEqual(base.resolve(), path.resolve())
+            self.assertEqual("base", pack["blocks"][0]["id"])
+
+    def test_no_manifest_uses_render_pack_before_pack_json(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            legacy = listing_dir / "pack" / "pack.json"
+            base = listing_dir / "pack" / "pack_render.json"
+            write_pack(legacy, "legacy")
+            write_pack(base, "base")
+
+            pack, path = mod.resolve_export_pack(listing_dir)
+
+            self.assertEqual(base.resolve(), path.resolve())
+            self.assertEqual("base", pack["blocks"][0]["id"])
+
+    def test_manifest_run_pack_snapshot_path_wins_over_task_pack_path_when_identical(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            original = listing_dir / "pack" / "pack_render_art.json"
+            snapshot = listing_dir / "render_runs" / "r1" / "pack_render_art.json"
+            data = write_pack(original, "same")
+            snapshot.parent.mkdir(parents=True)
+            snapshot.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            manifest_path = listing_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "run": {"pack_snapshot_path": str(snapshot)},
+                        "tasks": {"L1_01_d1": {"pack_path": str(original)}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            pack, path = mod.resolve_export_pack(listing_dir, manifest_path)
+
+            self.assertEqual(snapshot.resolve(), path.resolve())
+            self.assertEqual("same", pack["blocks"][0]["id"])
+
+    def test_manifest_run_pack_snapshot_string_wins_without_task_paths(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            snapshot = listing_dir / "render_runs" / "r1" / "pack_snapshot.json"
+            write_pack(snapshot, "snapshot")
+            manifest_path = listing_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps({"run": {"pack_snapshot": str(snapshot)}, "tasks": {}}),
+                encoding="utf-8",
+            )
+
+            pack, path = mod.resolve_export_pack(listing_dir, manifest_path)
+
+            self.assertEqual(snapshot.resolve(), path.resolve())
+            self.assertEqual("snapshot", pack["blocks"][0]["id"])
+
+    def test_manifest_run_pack_path_used_before_task_paths_when_identical(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            run_pack = listing_dir / "render_runs" / "r1" / "pack_render.json"
+            task_pack = listing_dir / "pack" / "pack_render.json"
+            data = write_pack(run_pack, "run")
+            task_pack.parent.mkdir(parents=True)
+            task_pack.write_text(json.dumps(data), encoding="utf-8")
+            manifest_path = listing_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "run": {"pack_path": str(run_pack)},
+                        "tasks": {"L1_01_d1": {"pack_path": str(task_pack)}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            pack, path = mod.resolve_export_pack(listing_dir, manifest_path)
+
+            self.assertEqual(run_pack.resolve(), path.resolve())
+            self.assertEqual("run", pack["blocks"][0]["id"])
+
+    def test_manifest_snapshot_and_task_path_content_mismatch_fails_closed(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            snapshot = listing_dir / "render_runs" / "r1" / "pack_render_art.json"
+            original = listing_dir / "pack" / "pack_render_art.json"
+            write_pack(snapshot, "snapshot")
+            write_pack(original, "original")
+            manifest_path = listing_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "run": {"pack_snapshot_path": str(snapshot)},
+                        "tasks": {"L1_01_d1": {"pack_path": str(original)}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "manifest pack content disagreement"):
+                mod.resolve_export_pack(listing_dir, manifest_path)
+
+    def test_manifest_rejects_ambiguous_run_snapshot_declarations(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            first = listing_dir / "render_runs" / "r1" / "snapshot_a.json"
+            second = listing_dir / "render_runs" / "r1" / "snapshot_b.json"
+            write_pack(first, "a")
+            write_pack(second, "b")
+            manifest_path = listing_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps({"run": {"pack_snapshot_path": str(first), "pack_snapshot": str(second)}, "tasks": {}}),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "ambiguous manifest pack_snapshot"):
+                mod.resolve_export_pack(listing_dir, manifest_path)
 
     def test_manifest_pack_disagreement_fails_closed(self):
         mod = load_tool("tools/upscale_final.py")
