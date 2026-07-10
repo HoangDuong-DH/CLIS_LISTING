@@ -15,6 +15,7 @@
 # Worker CƠ HỌC: chỉ đọc task đã compile -> gọi backend -> lưu ảnh. Không tự hiểu lại pack.
 # reasoning_effort thấp CHỈ ở worker render (env GIMG_EFFORT), KHÔNG cho pack-builder/QC.
 import argparse, ast, hashlib, json, os, re, shutil, struct, subprocess, sys, threading, time
+from datetime import datetime, timezone
 from pathlib import Path
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -333,6 +334,122 @@ class Manifest:
             json.dump({"run": self.meta, "tasks": self.data}, f, ensure_ascii=False, indent=1)
         os.replace(tmp, self.path)
 
+def iso_now():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+def bounded_text(value, limit=400):
+    if value is None:
+        return None
+    text = str(value)
+    if len(text) <= limit:
+        return text
+    return text[-limit:]
+
+def maybe_file_sha12(path):
+    try:
+        if path and os.path.isfile(path):
+            return file_sha12(path)
+    except OSError:
+        pass
+    return None
+
+class RunReport:
+    def __init__(self, path, run_meta):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+        self.data = {
+            "run": dict(run_meta or {}),
+            "status": "running",
+            "created_at": iso_now(),
+            "finalized_at": None,
+            "attempts": [],
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.exists():
+            raise FileExistsError("run report already exists: %s" % self.path)
+        self._write()
+
+    def start_attempt(self, task, attempt, worker_id):
+        with self.lock:
+            attempt_id = "%s-%s-%s" % (task["task_id"], worker_id, attempt)
+            now = iso_now()
+            identity = task.get("identity") or {}
+            rec = {
+                "attempt_id": attempt_id,
+                "task_id": task.get("task_id"),
+                "attempt": attempt,
+                "worker_id": worker_id,
+                "queue_at": now,
+                "start_at": now,
+                "end_at": None,
+                "queued_at": now,
+                "started_at": now,
+                "ended_at": None,
+                "duration_sec": None,
+                "requested_size": task.get("size") or task.get("requested_size") or identity.get("requested_size"),
+                "prompt_hash": task.get("prompt_hash") or identity.get("prompt_hash"),
+                "prompt_bytes_hash": identity.get("prompt_bytes_hash"),
+                "source_hash": task.get("source_hash") or identity.get("source_hash"),
+                "source_order": list(task.get("source_order") or identity.get("source_order") or []),
+                "task_identity_hash": identity.get("task_identity_hash"),
+                "pack_path": task.get("pack_path"),
+                "pack_hash": identity.get("pack_hash"),
+                "policy_hash": task.get("policy_hash") or identity.get("policy_hash"),
+                "backend_hash": identity.get("backend_hash"),
+                "template_hash": identity.get("template_hash"),
+                "model_id": identity.get("model_id"),
+                "farm_hash": (self.data.get("run") or {}).get("farm_hash"),
+                "artifact_path": None,
+                "artifact_hash": None,
+                "output_path": task.get("output_path"),
+                "output_hash": None,
+                "status": "running",
+                "error": None,
+            }
+            self.data["attempts"].append(rec)
+            self._write()
+            return attempt_id
+
+    def finish_attempt(self, attempt_id, result):
+        with self.lock:
+            rec = None
+            for candidate in self.data["attempts"]:
+                if candidate.get("attempt_id") == attempt_id:
+                    rec = candidate
+                    break
+            if rec is None:
+                raise KeyError("unknown attempt_id: %s" % attempt_id)
+            ended = iso_now()
+            rec["ended_at"] = ended
+            rec["end_at"] = ended
+            try:
+                started = datetime.fromisoformat(rec["started_at"].replace("Z", "+00:00"))
+                ended_dt = datetime.fromisoformat(ended.replace("Z", "+00:00"))
+                rec["duration_sec"] = round((ended_dt - started).total_seconds(), 3)
+            except Exception:
+                rec["duration_sec"] = result.get("duration_sec")
+            rec["status"] = result.get("status", rec.get("status"))
+            rec["artifact_path"] = result.get("artifact_path", rec.get("artifact_path"))
+            rec["artifact_hash"] = result.get("artifact_hash", rec.get("artifact_hash"))
+            rec["output_path"] = result.get("output_path", rec.get("output_path"))
+            rec["output_hash"] = result.get("output_hash", rec.get("output_hash"))
+            if "duration_sec" in result:
+                rec["duration_sec"] = result["duration_sec"]
+            rec["error"] = bounded_text(result.get("error"))
+            self._write()
+
+    def finalize(self, status):
+        with self.lock:
+            self.data["status"] = status
+            self.data["finalized_at"] = iso_now()
+            self._write()
+
+    def _write(self):
+        tmp = self.path.with_name(".%s.%s.tmp" % (self.path.name, threading.get_ident()))
+        with tmp.open("w", encoding="utf-8") as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, self.path)
+
 class RunLock:
     def __init__(self, path):
         self.path = Path(path)
@@ -413,7 +530,7 @@ def is_done(task, man, force=False):
         return False
     return False
 
-def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec, backend_timeout_sec, backend_retries, single_pass, bash_path=None):
+def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec, backend_timeout_sec, backend_retries, single_pass, bash_path=None, run_report=None):
     tid = task["task_id"]
     if task["missing"]:
         man.put(tid, {**_rec(task), "status": "failed", "error": "missing source: " + ",".join(os.path.basename(m) for m in task["missing"])})
@@ -437,9 +554,11 @@ def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec,
             single_pass=single_pass,
             bash_path=bash_path,
         )
+        worker_id = "worker-%s" % threading.get_ident()
+        attempt_id = run_report.start_attempt(task, attempt, worker_id) if run_report else None
         gov.acquire()
+        t0 = time.time()
         try:
-            t0 = time.time()
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
             dt = round(time.time() - t0, 1)
         except subprocess.TimeoutExpired as e:
@@ -450,6 +569,17 @@ def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec,
             dt = round(time.time() - t0, 1)
             r = None
             last = str(e)
+        except Exception as e:
+            dt = round(time.time() - t0, 1)
+            if run_report:
+                run_report.finish_attempt(attempt_id, {
+                    "status": "failed",
+                    "artifact_path": tmp_out,
+                    "artifact_hash": maybe_file_sha12(tmp_out),
+                    "error": repr(e),
+                    "duration_sec": dt,
+                })
+            raise
         finally:
             gov.release()
         if r is not None:
@@ -458,13 +588,31 @@ def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec,
         if r is not None and r.returncode == 0 and ok_png:
             os.replace(tmp_out, task["output_path"])
             gov.on_success()
-            man.put(tid, {**_rec(task), "status": "done", "sec": dt, "retry_count": attempt - 1, "actual_size": actual_size, "output_hash": file_sha12(task["output_path"])})
+            output_hash = file_sha12(task["output_path"])
+            man.put(tid, {**_rec(task), "status": "done", "sec": dt, "retry_count": attempt - 1, "actual_size": actual_size, "output_hash": output_hash})
+            if run_report:
+                run_report.finish_attempt(attempt_id, {
+                    "status": "done",
+                    "artifact_path": task["output_path"],
+                    "artifact_hash": output_hash,
+                    "output_path": task["output_path"],
+                    "output_hash": output_hash,
+                    "duration_sec": dt,
+                })
             log("  DONE %-22s %ss (try %d)" % (tid, dt, attempt))
             return "done"
         if r is not None and r.returncode == 0 and not ok_png:
             last = png_msg
         cap = any(k in last.lower() for k in CAP_RE)
         man.put(tid, {**_rec(task), "status": "running", "retry_count": attempt, "error": last[-160:]})
+        if run_report:
+            run_report.finish_attempt(attempt_id, {
+                "status": "timeout" if r is None and "timeout after" in last.lower() else "failed",
+                "artifact_path": tmp_out,
+                "artifact_hash": maybe_file_sha12(tmp_out),
+                "error": last[-160:],
+                "duration_sec": dt,
+            })
         if cap:
             gov.on_capacity()
             bo = backoffs[min(attempt - 1, len(backoffs) - 1)]
@@ -557,13 +705,20 @@ def main():
     done_already = len(all_tasks) - len(todo)
     log("FARM v2: %d tasks (%d done/skip, %d todo). manifest=%s. dry_run=%s" %
         (len(all_tasks), done_already, len(todo), man_path, a.dry_run))
-    run_id = time.strftime("%Y%m%d-%H%M%S")
     run_root = os.path.dirname(triples[0][2]) if len(triples) == 1 else os.getcwd()
     lock = RunLock(os.path.join(run_root, ".render.lock"))
     lock.acquire()
+    run_report = None
     try:
+        run_id_base = time.strftime("%Y%m%d-%H%M%S")
+        run_id = run_id_base
         run_dir = os.path.join(run_root, "render_runs", run_id)
-        os.makedirs(run_dir, exist_ok=True)
+        suffix = 1
+        while os.path.exists(run_dir):
+            run_id = "%s-%02d" % (run_id_base, suffix)
+            run_dir = os.path.join(run_root, "render_runs", run_id)
+            suffix += 1
+        os.makedirs(run_dir)
         snap_backend = os.path.join(run_dir, os.path.basename(backend))
         shutil.copy2(backend, snap_backend)
         shutil.copy2(__file__, os.path.join(run_dir, "render_farm.py"))
@@ -574,7 +729,7 @@ def main():
             codex_version = subprocess.run(["codex", "--version"], capture_output=True, text=True, timeout=15).stdout.strip()
         except Exception as e:
             codex_version = "unavailable: %s" % e
-        man.set_meta({
+        run_meta = {
             "run_id": run_id,
             "run_dir": run_dir,
             "backend": snap_backend,
@@ -584,7 +739,9 @@ def main():
             "input_flag": a.input_flag,
             "timeout_sec": a.timeout_sec,
             "allow_parallel_codex": bool(a.allow_parallel_codex),
-        })
+        }
+        man.set_meta(run_meta)
+        run_report = RunReport(os.path.join(run_dir, "run_report.json"), run_meta)
         kmax = effective_codex_kmax(a.kmax, a.allow_parallel_codex)
         kstart = min(a.kstart, kmax)
         if kmax != a.kmax:
@@ -612,12 +769,20 @@ def main():
                     a.backend_retries,
                     not a.allow_self_review,
                     bash_path,
+                    run_report,
                 ): t
                 for t in todo
             }
             for f in as_completed(futs):
                 results.append(f.result())
+        run_report.finalize("done" if all(r == "done" for r in results) else "failed")
     finally:
+        if run_report:
+            try:
+                if run_report.data.get("finalized_at") is None:
+                    run_report.finalize("failed")
+            except Exception:
+                pass
         lock.release()
     ok = results.count("done"); nfail = results.count("failed")
     failed_ids = [tid for tid, rec in man.data.items() if rec.get("status") == "failed"]

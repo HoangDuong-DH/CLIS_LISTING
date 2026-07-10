@@ -58,6 +58,10 @@ def write_backend(path, body='return "full prompt"'):
     )
 
 
+def subprocess_completed(returncode, stdout="", stderr=""):
+    return mock.Mock(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
 class RenderFarmTests(unittest.TestCase):
     def test_validate_png_rejects_missing_and_corrupt_outputs(self):
         mod = load_render_farm()
@@ -494,6 +498,106 @@ class RenderFarmTests(unittest.TestCase):
             pack, _, _ = mod.resolve_listing_dir(str(listing))
 
             self.assertEqual(Path(pack), base)
+
+    def test_run_report_preserves_all_attempts(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "run_report.json"
+            task = {
+                "task_id": "L1_01_d1",
+                "prompt": "prompt",
+                "prompt_hash": "ph",
+                "source_hash": "sh",
+                "source_order": ["a.png"],
+                "size": "1024x1024",
+                "output_path": str(Path(td) / "out.png"),
+                "identity": {
+                    "task_identity_hash": "identity",
+                    "pack_hash": "pack",
+                    "policy_hash": "policy",
+                    "backend_hash": "backend",
+                    "template_hash": "template",
+                    "model_id": "model",
+                },
+            }
+            report = mod.RunReport(path, {"run_id": "r1"})
+
+            a1 = report.start_attempt(task, 1, "worker-1")
+            report.finish_attempt(a1, {"status": "failed", "error": "timeout"})
+            a2 = report.start_attempt(task, 2, "worker-1")
+            report.finish_attempt(a2, {"status": "done", "output_hash": "abc"})
+
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(["failed", "done"], [a["status"] for a in data["attempts"]])
+            self.assertEqual("r1", data["run"]["run_id"])
+            self.assertEqual(["1", "2"], [a["attempt_id"].rsplit("-", 1)[-1] for a in data["attempts"]])
+            self.assertIn("duration_sec", data["attempts"][0])
+
+    def test_run_one_records_failed_retry_and_done_attempts_in_report(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out = root / "out.png"
+            task = {
+                "task_id": "L1_01_d1",
+                "listing_id": "L1",
+                "pack_path": str(root / "pack_render.json"),
+                "prompt": "prompt",
+                "prompt_hash": "ph",
+                "source_hash": "sh",
+                "source_order": ["a.png"],
+                "files": [str(root / "a.png")],
+                "missing": [],
+                "size": "1024x1024",
+                "output_path": str(out),
+                "policy_hash": "policy",
+                "identity": {
+                    "prompt_hash": "ph",
+                    "prompt_bytes_hash": "ph",
+                    "source_hash": "sh",
+                    "source_order": ["a.png"],
+                    "requested_size": "1024x1024",
+                    "pack_hash": "pack",
+                    "policy_hash": "policy",
+                    "backend_hash": "backend",
+                    "template_hash": "template",
+                    "model_id": "model",
+                    "task_identity_hash": "identity",
+                },
+            }
+            man = mod.Manifest(str(root / "manifest.json"))
+            report = mod.RunReport(root / "render_runs" / "r1" / "run_report.json", {"run_id": "r1"})
+            calls = []
+
+            def fake_run(cmd, capture_output, text, timeout):
+                calls.append(cmd)
+                if len(calls) == 2:
+                    Path(cmd[3]).write_bytes(png_bytes(1024, 1024))
+                    return subprocess_completed(returncode=0)
+                return subprocess_completed(returncode=1, stderr="backend failed")
+
+            with mock.patch.object(mod.subprocess, "run", side_effect=fake_run), mock.patch.object(mod.time, "sleep"):
+                status = mod.run_one(
+                    task,
+                    str(root / "backend.py"),
+                    "--input",
+                    retries=2,
+                    gov=mod.Governor(1, 1, 1),
+                    man=man,
+                    backoffs=[0],
+                    timeout_sec=5,
+                    backend_timeout_sec=4,
+                    backend_retries=1,
+                    single_pass=True,
+                    run_report=report,
+                )
+
+            self.assertEqual("done", status)
+            manifest_rec = man.get("L1_01_d1")
+            data = json.loads((root / "render_runs" / "r1" / "run_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(["failed", "done"], [a["status"] for a in data["attempts"]])
+            self.assertEqual(manifest_rec["output_hash"], data["attempts"][-1]["output_hash"])
+            self.assertEqual(manifest_rec["status"], data["attempts"][-1]["status"])
 
 
 if __name__ == "__main__":
