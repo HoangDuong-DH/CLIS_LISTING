@@ -1,0 +1,148 @@
+{
+  "schema_version": "1.0.0",
+  "stages": [
+    "R0_READY",
+    "R1_TRUTH",
+    "R2_TEXT_IDENTITY",
+    "R3_INTENT",
+    "R4_AESTHETIC",
+    "R5_SET_EXPORT"
+  ],
+  "severities": [
+    "BLOCKER",
+    "MAJOR",
+    "MINOR",
+    "WISH"
+  ],
+  "remedies": [
+    "BACKLOG",
+    "FRONT_SWAP",
+    "HOLD",
+    "NOT_POSTABLE",
+    "PASS",
+    "RENDER",
+    "TYPESET"
+  ],
+  "reason_codes": [
+    {
+      "reason_code": "R0_READY.CONTRACT.MISSING_INPUTS",
+      "stage": "R0_READY",
+      "severity": "BLOCKER",
+      "remedy_id": "HOLD",
+      "root_lever": "artifact_binding",
+      "summary": "A required pack, render, or manifest input is missing."
+    },
+    {
+      "reason_code": "R0_READY.CONTRACT.INVALID_CONTRACT",
+      "stage": "R0_READY",
+      "severity": "BLOCKER",
+      "remedy_id": "HOLD",
+      "root_lever": "artifact_binding",
+      "summary": "A required artifact failed format, hash, or linkage validation."
+    },
+    {
+      "reason_code": "R1.TRUTH.PRODUCT_COUNT",
+      "stage": "R1_TRUTH",
+      "severity": "BLOCKER",
+      "remedy_id": "HOLD",
+      "root_lever": "product_count",
+      "summary": "The rendered scene or pack count disagrees with the approved product count."
+    },
+    {
+      "reason_code": "R1.TRUTH.COMPLIANCE_CEILING",
+      "stage": "R1_TRUTH",
+      "severity": "BLOCKER",
+      "remedy_id": "HOLD",
+      "root_lever": "compliance_ceiling",
+      "summary": "A claim, net impression, or document check exceeds the approved compliance ceiling."
+    },
+    {
+      "reason_code": "R1.TRUTH.SOURCE_FIDELITY",
+      "stage": "R1_TRUTH",
+      "severity": "MAJOR",
+      "remedy_id": "FRONT_SWAP",
+      "root_lever": "source_fidelity",
+      "summary": "The selected image drifts from the approved raw source or labeled variant."
+    },
+    {
+      "reason_code": "R2.TEXT_IDENTITY.TEXT_MISMATCH",
+      "stage": "R2_TEXT_IDENTITY",
+      "severity": "MAJOR",
+      "remedy_id": "TYPESET",
+      "root_lever": "overlay_text",
+      "summary": "Approved text, label text, or visible identity text does not match the locked string."
+    },
+    {
+      "reason_code": "R2.TEXT_IDENTITY.IDENTITY_LEAK",
+      "stage": "R2_TEXT_IDENTITY",
+      "severity": "BLOCKER",
+      "remedy_id": "HOLD",
+      "root_lever": "identity_scrub",
+      "summary": "A brand, logo, label, or document identity leak is present outside the approved contract."
+    },
+    {
+      "reason_code": "R3.INTENT.MISLOCKED_INTENT",
+      "stage": "R3_INTENT",
+      "severity": "MAJOR",
+      "remedy_id": "HOLD",
+      "root_lever": "intent_lock",
+      "summary": "The image does not satisfy the locked section intent or QC focus."
+    },
+    {
+      "reason_code": "R4.AESTHETIC.HUMAN_REALISM",
+      "stage": "R4_AESTHETIC",
+      "severity": "MAJOR",
+      "remedy_id": "RENDER",
+      "root_lever": "human_realism",
+      "summary": "Anatomy, pose, or casting realism needs a single bounded rerender lever."
+    },
+    {
+      "reason_code": "R4.AESTHETIC.COMPOSITION",
+      "stage": "R4_AESTHETIC",
+      "severity": "MAJOR",
+      "remedy_id": "RENDER",
+      "root_lever": "composition",
+      "summary": "Hierarchy, spacing, or prominence needs a single bounded rerender lever."
+    },
+    {
+      "reason_code": "R4.AESTHETIC.STYLE",
+      "stage": "R4_AESTHETIC",
+      "severity": "MINOR",
+      "remedy_id": "RENDER",
+      "root_lever": "style",
+      "summary": "Aesthetic finish or art-direction polish needs a single bounded rerender lever."
+    },
+    {
+      "reason_code": "R4.AESTHETIC.PROP_CLUTTER",
+      "stage": "R4_AESTHETIC",
+      "severity": "MINOR",
+      "remedy_id": "RENDER",
+      "root_lever": "prop_density",
+      "summary": "Excess props or visual noise obscure the product."
+    },
+    {
+      "reason_code": "R4.AESTHETIC.TIER3_WISH",
+      "stage": "R4_AESTHETIC",
+      "severity": "WISH",
+      "remedy_id": "BACKLOG",
+      "root_lever": "polish",
+      "summary": "This is a non-blocking polish wish and must not open a rerender loop."
+    },
+    {
+      "reason_code": "R5.SET_EXPORT.ROLE_MAPPING",
+      "stage": "R5_SET_EXPORT",
+      "severity": "BLOCKER",
+      "remedy_id": "NOT_POSTABLE",
+      "root_lever": "set_export",
+      "summary": "The set is missing, duplicated, or otherwise not ready for export or upload."
+    },
+    {
+      "reason_code": "R5.SET_EXPORT.EXPORT_READY",
+      "stage": "R5_SET_EXPORT",
+      "severity": "MAJOR",
+      "remedy_id": "NOT_POSTABLE",
+      "root_lever": "export_contract",
+      "summary": "The final export contract, dimensions, or format is not ready."
+    }
+  ]
+}
