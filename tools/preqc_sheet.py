@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from PIL import Image, ImageDraw
 
@@ -36,9 +36,16 @@ def listing_id_from_dir(listing_dir):
 
 
 def _safe_relative_path(text):
-    path = Path(str(text).replace("\\", "/"))
+    raw = str(text)
+    win_path = PureWindowsPath(raw)
+    if win_path.drive or win_path.root:
+        raise RuntimeError("unsafe relative path: %s" % text)
+    if any(part == ".." for part in win_path.parts):
+        raise RuntimeError("unsafe relative path: %s" % text)
+
+    path = Path(raw.replace("\\", "/"))
     if path.is_absolute():
-        return path
+        raise RuntimeError("unsafe relative path: %s" % text)
     if any(part == ".." for part in path.parts):
         raise RuntimeError("unsafe relative path: %s" % text)
     return path
@@ -93,6 +100,18 @@ def _manifest_pack_paths(manifest):
     return paths
 
 
+def _manifest_tasks(manifest):
+    tasks = manifest.get("tasks")
+    if not isinstance(tasks, dict):
+        raise RuntimeError("manifest tasks missing or not an object")
+    if not tasks:
+        raise RuntimeError("manifest tasks empty")
+    for task_id, task in tasks.items():
+        if not isinstance(task, dict):
+            raise RuntimeError("manifest task is not an object: %s" % task_id)
+    return tasks
+
+
 def _ensure_agree(paths, listing_dir):
     resolved = [resolve_declared_path(path, listing_dir) for path in paths]
     unique = {str(path).lower() for path in resolved}
@@ -101,24 +120,38 @@ def _ensure_agree(paths, listing_dir):
     return resolved[0] if resolved else None
 
 
-def resolve_preqc_inputs(listing_dir: Path, manifest_path: Path | None = None) -> tuple[dict, Path, dict]:
+def resolve_preqc_inputs(
+    listing_dir: Path, manifest_path: Path | None = None, state: dict | None = None
+) -> tuple[dict, Path, dict]:
     listing_dir = Path(listing_dir).resolve()
-    if manifest_path is None:
-        manifest_path = default_manifest_path(listing_dir)
+    if state is not None:
+        state["listing_id"] = listing_id_from_dir(listing_dir)
 
     manifest = {}
     resolved_manifest_path = None
     if manifest_path:
         resolved_manifest_path = Path(manifest_path).resolve()
+        if state is not None:
+            state["manifest_path"] = str(resolved_manifest_path)
         manifest = load_json(resolved_manifest_path)
+        tasks = _manifest_tasks(manifest)
+        if state is not None:
+            state["tasks"] = tasks
+            state["manifest"] = manifest
 
     pack_path = _ensure_agree(_manifest_pack_paths(manifest), listing_dir)
+    if manifest_path and pack_path is None:
+        raise RuntimeError("manifest pack_path missing")
     if pack_path is None:
         pack_path = default_pack_path(listing_dir).resolve()
+    if state is not None:
+        state["pack_path"] = str(pack_path)
     if not pack_path.is_file():
         raise RuntimeError("missing pack: %s" % pack_path)
 
     pack = load_json(pack_path)
+    if state is not None:
+        state["pack"] = pack
     if resolved_manifest_path:
         manifest["_manifest_path"] = str(resolved_manifest_path)
     manifest["_pack_path"] = str(pack_path)
@@ -272,6 +305,37 @@ def make_report(
     }
 
 
+def safe_expected_blocks(pack, tasks):
+    if isinstance(tasks, dict) and tasks:
+        return [str((task.get("task_id") if isinstance(task, dict) else None) or task_id) for task_id, task in sorted(tasks.items())]
+    if isinstance(pack, dict):
+        listing_id = str(pack.get("listing") or "")
+        return [
+            "%s_%s_d1" % (listing_id, str(block.get("id")))
+            for block in pack.get("blocks", [])
+            if isinstance(block, dict)
+        ]
+    return []
+
+
+def hold_report(listing_dir, manifest_path, state, error, missing_renders=None, missing_sources=None):
+    state = state or {}
+    pack = state.get("pack")
+    tasks = state.get("tasks")
+    return {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "listing_id": state.get("listing_id") or listing_id_from_dir(listing_dir),
+        "pack_path": state.get("pack_path"),
+        "manifest_path": state.get("manifest_path") or (str(Path(manifest_path).resolve()) if manifest_path else None),
+        "expected_blocks": safe_expected_blocks(pack, tasks),
+        "sheet_paths": [],
+        "missing_renders": missing_renders or [],
+        "missing_sources": missing_sources or [],
+        "status": "HOLD",
+        "error": str(error),
+    }
+
+
 def atomic_write_json(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -299,12 +363,16 @@ def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     listing = args.listing_id or "47001955216"
     listing_dir = Path(args.listing_dir).resolve() if args.listing_dir else repo_root() / "listings" / listing
-    manifest_path = Path(args.manifest).resolve() if args.manifest else default_manifest_path(listing_dir)
+    manifest_path = Path(args.manifest).resolve() if args.manifest else None
     pack = None
     pack_path = None
     manifest = {}
+    state = {
+        "listing_id": listing_id_from_dir(listing_dir),
+        "manifest_path": str(manifest_path) if manifest_path else None,
+    }
     try:
-        pack, pack_path, manifest = resolve_preqc_inputs(listing_dir, manifest_path)
+        pack, pack_path, manifest = resolve_preqc_inputs(listing_dir, manifest_path, state)
         tasks = manifest.get("tasks") or {}
         result = build_sheets(listing_dir, pack, tasks)
         if args.report:
@@ -315,31 +383,17 @@ def main(argv=None):
         return 0
     except Exception as exc:
         if args.report:
-            if pack is None:
-                try:
-                    pack, pack_path, manifest = resolve_preqc_inputs(listing_dir, manifest_path)
-                except Exception:
-                    pass
+            missing_renders = []
+            missing_sources = []
             if pack is not None:
-                tasks = manifest.get("tasks") or {}
                 try:
-                    _listing_id, _items, missing_renders, missing_sources = _find_missing(listing_dir, pack, tasks)
-                    atomic_write_json(
-                        args.report,
-                        make_report(
-                            listing_dir,
-                            pack_path,
-                            manifest_path,
-                            pack,
-                            tasks,
-                            [],
-                            "HOLD",
-                            missing_renders,
-                            missing_sources,
-                        ),
+                    _listing_id, _items, missing_renders, missing_sources = _find_missing(
+                        listing_dir, pack, manifest.get("tasks") or {}
                     )
                 except Exception:
-                    pass
+                    missing_renders = []
+                    missing_sources = []
+            atomic_write_json(args.report, hold_report(listing_dir, manifest_path, state, exc, missing_renders, missing_sources))
         print("PRE-QC HOLD: %s" % exc, file=sys.stderr)
         return 1
 
