@@ -16,6 +16,7 @@ FORBIDDEN_SELECTOR_KEYS = {
     "price",
     "business_value",
 }
+ALLOWED_EFFECT_KEYS = {"effect", "value", "ratio"}
 
 
 def canonical_hash(value):
@@ -30,6 +31,19 @@ def canonical_hash(value):
 
 def load_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def load_policy(path):
+    if path is None:
+        return None
+    try:
+        data = load_json(path)
+    except json.JSONDecodeError as exc:
+        raise ValueError("invalid policy JSON") from exc
+    errors = validate_policy(data)
+    if errors:
+        raise ValueError("; ".join(errors))
+    return data
 
 
 def _validate_root_list(data, key):
@@ -74,8 +88,31 @@ def validate_policy(data):
                     "%s forbidden selector keys: %s" % (prefix, ", ".join(forbidden))
                 )
         effects = rule.get("effects", {})
-        if not isinstance(effects, dict) or len(effects) != 1:
-            errors.append(prefix + " must have exactly one effect")
+        if not isinstance(effects, dict):
+            errors.append(prefix + " effects must be an object")
+        else:
+            effect_keys = set(effects)
+            unknown_keys = sorted(effect_keys - ALLOWED_EFFECT_KEYS)
+            if unknown_keys:
+                errors.append(
+                    "%s unknown effect keys: %s" % (prefix, ", ".join(unknown_keys))
+                )
+            missing_keys = sorted(ALLOWED_EFFECT_KEYS - effect_keys)
+            if missing_keys:
+                errors.append(
+                    "%s missing effect keys: %s" % (prefix, ", ".join(missing_keys))
+                )
+            effect = effects.get("effect")
+            if not isinstance(effect, str) or not effect.strip():
+                errors.append(prefix + " effect must be a nonempty string")
+            value = effects.get("value")
+            if not isinstance(value, str) or not value.strip():
+                errors.append(prefix + " value must be a nonempty string")
+            ratio = effects.get("ratio")
+            if isinstance(ratio, bool) or not isinstance(ratio, (int, float)):
+                errors.append(prefix + " ratio must be a number between 0 and 1")
+            elif not 0 <= ratio <= 1:
+                errors.append(prefix + " ratio must be a number between 0 and 1")
         state = rule.get("state")
         if state not in POLICY_STATES:
             errors.append(prefix + " invalid state")
