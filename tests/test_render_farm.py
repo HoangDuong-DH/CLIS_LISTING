@@ -725,6 +725,83 @@ class RenderFarmTests(unittest.TestCase):
             self.assertNotEqual("running", data["attempts"][0]["status"])
             self.assertIn("disk stuck", data["attempts"][0]["error"])
 
+    def test_keyboard_interrupt_terminalizes_report_and_manifest_then_reraises_original(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            task = render_task(root)
+            man = mod.Manifest(str(root / "manifest.json"))
+            report_path = root / "render_runs" / "r1" / "run_report.json"
+            report = mod.RunReport(report_path, {"run_id": "r1"})
+
+            with mock.patch.object(mod.subprocess, "run", side_effect=KeyboardInterrupt()):
+                with self.assertRaises(KeyboardInterrupt):
+                    run_one_for_test(mod, task, man, report, retries=1)
+
+            report_data = json.loads(report_path.read_text(encoding="utf-8"))
+            manifest_data = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(1, len(report_data["attempts"]))
+            self.assertEqual("failed", report_data["attempts"][0]["status"])
+            self.assertIn("KeyboardInterrupt", report_data["attempts"][0]["error"])
+            self.assertEqual("failed", manifest_data["tasks"]["L1_01_d1"]["status"])
+            self.assertIn("KeyboardInterrupt", manifest_data["tasks"]["L1_01_d1"]["error"])
+
+    def test_keyboard_interrupt_transient_manifest_failure_retries_then_reraises_original(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            task = render_task(root)
+            man = mod.Manifest(str(root / "manifest.json"))
+            report_path = root / "render_runs" / "r1" / "run_report.json"
+            report = mod.RunReport(report_path, {"run_id": "r1"})
+            real_write = man._write
+            writes = {"count": 0}
+
+            def flaky_write():
+                writes["count"] += 1
+                if writes["count"] == 2:
+                    raise OSError("transient interrupt manifest write")
+                return real_write()
+
+            with mock.patch.object(mod.subprocess, "run", side_effect=KeyboardInterrupt()), mock.patch.object(man, "_write", side_effect=flaky_write):
+                with self.assertRaises(KeyboardInterrupt):
+                    run_one_for_test(mod, task, man, report, retries=1)
+
+            report_data = json.loads(report_path.read_text(encoding="utf-8"))
+            manifest_data = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(1, len(report_data["attempts"]))
+            self.assertEqual("failed", report_data["attempts"][0]["status"])
+            self.assertEqual("failed", manifest_data["tasks"]["L1_01_d1"]["status"])
+            self.assertGreaterEqual(writes["count"], 3)
+
+    def test_keyboard_interrupt_permanent_manifest_failure_raises_runtime_error_chained_from_original(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            task = render_task(root)
+            man = mod.Manifest(str(root / "manifest.json"))
+            report_path = root / "render_runs" / "r1" / "run_report.json"
+            report = mod.RunReport(report_path, {"run_id": "r1"})
+            real_write = man._write
+            writes = {"count": 0}
+
+            def broken_terminal_write():
+                writes["count"] += 1
+                if writes["count"] >= 2:
+                    raise OSError("permanent interrupt manifest write")
+                return real_write()
+
+            with mock.patch.object(mod.subprocess, "run", side_effect=KeyboardInterrupt()), mock.patch.object(man, "_write", side_effect=broken_terminal_write):
+                with self.assertRaisesRegex(RuntimeError, "manifest terminal write failed") as cm:
+                    run_one_for_test(mod, task, man, report, retries=1)
+
+            report_data = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertIsInstance(cm.exception.__cause__, KeyboardInterrupt)
+            self.assertEqual(1, len(report_data["attempts"]))
+            self.assertEqual("failed", report_data["attempts"][0]["status"])
+            self.assertIn("KeyboardInterrupt", report_data["attempts"][0]["error"])
+            self.assertIn("manifest terminal write failed", report_data["attempts"][0].get("manifest_error", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -457,6 +457,19 @@ class RunReport:
             rec["error"] = bounded_text(result.get("error"))
             self._write()
 
+    def annotate_attempt(self, attempt_id, fields):
+        with self.lock:
+            rec = None
+            for candidate in self.data["attempts"]:
+                if candidate.get("attempt_id") == attempt_id:
+                    rec = candidate
+                    break
+            if rec is None:
+                raise KeyError("unknown attempt_id: %s" % attempt_id)
+            for key, value in (fields or {}).items():
+                rec[key] = bounded_text(value) if key.endswith("error") else value
+            self._write()
+
     def finalize(self, status):
         with self.lock:
             self.data["status"] = status
@@ -682,7 +695,15 @@ def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec,
         if base_exc is not None:
             if run_report:
                 run_report.finish_attempt(attempt_id, terminal)
-            manifest_put_best_effort(man, tid, {**_rec(task), "status": "failed", "retry_count": attempt, "error": bounded_text(terminal.get("error"))})
+            try:
+                manifest_put_terminal(man, tid, {**_rec(task), "status": "failed", "retry_count": attempt, "error": bounded_text(terminal.get("error"))})
+            except RuntimeError as e:
+                if run_report:
+                    try:
+                        run_report.annotate_attempt(attempt_id, {"manifest_error": str(e)})
+                    except Exception:
+                        pass
+                raise RuntimeError(str(e)) from base_exc
             raise base_exc
 
         if terminal["status"] == "done":
