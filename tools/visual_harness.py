@@ -1,5 +1,8 @@
+import argparse
+import copy
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 
@@ -17,6 +20,13 @@ FORBIDDEN_SELECTOR_KEYS = {
     "business_value",
 }
 ALLOWED_EFFECT_KEYS = {"effect", "value", "ratio"}
+ALLOWED_PROMOTION_STATES = {
+    "OBSERVED": {"CANDIDATE"},
+    "CANDIDATE": {"SHADOW", "QUARANTINED"},
+    "SHADOW": {"ACTIVE", "QUARANTINED"},
+    "ACTIVE": {"QUARANTINED"},
+    "QUARANTINED": set(),
+}
 
 
 def canonical_hash(value):
@@ -29,8 +39,87 @@ def canonical_hash(value):
     return hashlib.sha256(raw).hexdigest()
 
 
+def independent_trace_key(observation):
+    fields = ("listing_id", "block_id", "source_hash", "root_incident")
+    return canonical_hash({field: observation.get(field) for field in fields})
+
+
 def load_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _ensure_list_root(data, key):
+    if not isinstance(data, dict):
+        raise ValueError(key + " document must be an object")
+    if not isinstance(data.get(key), list):
+        raise ValueError(key + " must be a list")
+    return data[key]
+
+
+def _resolve_within_root(root, relative_path):
+    root_path = Path(root).resolve()
+    candidate = (root_path / relative_path).resolve()
+    try:
+        candidate.relative_to(root_path)
+    except ValueError as exc:
+        raise ValueError("exemplar image must exist under root") from exc
+    return candidate
+
+
+def intake_exemplar(registry, record, root):
+    result = copy.deepcopy(registry)
+    exemplars = _ensure_list_root(result, "exemplars")
+    exemplar_id = record.get("exemplar_id")
+    if any(item.get("exemplar_id") == exemplar_id for item in exemplars):
+        raise ValueError("duplicate exemplar_id: %s" % exemplar_id)
+
+    image = _resolve_within_root(root, record["image_path"])
+    if not image.is_file():
+        raise ValueError("exemplar image must exist under root")
+
+    item = copy.deepcopy(record)
+    item["file_hash"] = hashlib.sha256(image.read_bytes()).hexdigest()
+    exemplars.append(item)
+    return result
+
+
+def append_observation(store, observation):
+    result = copy.deepcopy(store)
+    observations = _ensure_list_root(result, "observations")
+    observation_id = observation.get("observation_id")
+    if any(item.get("observation_id") == observation_id for item in observations):
+        raise ValueError("duplicate observation_id: %s" % observation_id)
+
+    observations.append(copy.deepcopy(observation))
+    return result
+
+
+def promote_rule(policy, rule_id, observations, target_state, human_approved=False):
+    result = copy.deepcopy(policy)
+    rules = _ensure_list_root(result, "rules")
+    rule = next((item for item in rules if item.get("rule_id") == rule_id), None)
+    if rule is None:
+        raise ValueError("unknown rule_id: %s" % rule_id)
+
+    current_state = rule.get("state")
+    evidence_ids = rule.get("evidence_ids", [])
+    evidence = [
+        item
+        for item in observations.get("observations", [])
+        if item.get("observation_id") in evidence_ids
+    ]
+    if len({independent_trace_key(item) for item in evidence}) < 2:
+        raise ValueError("at least two independent traces required")
+    if target_state == "ACTIVE" and human_approved is not True:
+        raise ValueError("human approval required")
+
+    allowed_states = ALLOWED_PROMOTION_STATES.get(current_state, set())
+    if target_state not in allowed_states:
+        raise ValueError("invalid transition: %s -> %s" % (current_state, target_state))
+
+    rule["state"] = target_state
+    rule["human_approved"] = bool(human_approved) if target_state == "ACTIVE" else False
+    return result
 
 
 def load_policy(path):
@@ -119,3 +208,45 @@ def validate_policy(data):
         if state == "ACTIVE" and rule.get("human_approved") is not True:
             errors.append(prefix + " ACTIVE requires human_approved=true")
     return errors
+
+
+def _load_and_validate(path, loader, validator, label):
+    data = loader(path)
+    errors = validator(data)
+    if errors:
+        raise ValueError("%s invalid: %s" % (label, "; ".join(errors)))
+    return data
+
+
+def validate_cli(root):
+    root_path = Path(root)
+    exemplars = _load_and_validate(root_path / "exemplars.json", load_json, validate_exemplars, "exemplars")
+    observations = _load_and_validate(root_path / "observations.json", load_json, validate_observations, "observations")
+    techniques = _load_and_validate(root_path / "techniques.json", load_json, validate_techniques, "techniques")
+    policy = _load_and_validate(root_path / "policy.json", load_json, validate_policy, "policy")
+    return {
+        "exemplars": exemplars,
+        "observations": observations,
+        "techniques": techniques,
+        "policy": policy,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="visual_harness")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    validate_parser = subparsers.add_parser("validate")
+    validate_parser.add_argument("--root", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "validate":
+            validate_cli(args.root)
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

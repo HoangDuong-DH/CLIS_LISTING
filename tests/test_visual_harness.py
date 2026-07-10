@@ -1,5 +1,8 @@
 import importlib.util
+import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -185,6 +188,96 @@ class VisualHarnessTests(unittest.TestCase):
         self.assertEqual(mod.validate_observations(observations), [])
         self.assertEqual(mod.validate_techniques(techniques), [])
         self.assertEqual(mod.validate_policy(policy), [])
+
+    def test_same_root_incident_counts_once(self):
+        a = {"listing_id": "1", "block_id": "02", "source_hash": "s", "root_incident": "x"}
+        b = dict(a, output_hash="different")
+
+        self.assertEqual(
+            self.mod.independent_trace_key(a),
+            self.mod.independent_trace_key(b),
+        )
+
+    def test_intake_hashes_existing_image_and_rejects_duplicate_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            image = root / "good.png"
+            image.write_bytes(b"png-fixture")
+            registry = {"schema_version": "1.0.0", "exemplars": []}
+            record = {
+                "exemplar_id": "ex-1",
+                "kind": "POSITIVE",
+                "image_path": "good.png",
+                "context": {"section": "gallery"},
+                "allowed_transfer": ["lighting"],
+                "scrub_status": {"identity": "NON_TRANSFERABLE"},
+            }
+
+            updated = self.mod.intake_exemplar(registry, record, root)
+
+            self.assertEqual(
+                hashlib.sha256(b"png-fixture").hexdigest(),
+                updated["exemplars"][0]["file_hash"],
+            )
+
+            with self.assertRaisesRegex(ValueError, "duplicate exemplar_id"):
+                self.mod.intake_exemplar(updated, record, root)
+
+    def test_append_observation_rejects_duplicate_id(self):
+        store = {"schema_version": "1.0.0", "observations": [{"observation_id": "o1"}]}
+
+        updated = self.mod.append_observation(store, {"observation_id": "o2"})
+
+        self.assertEqual([{"observation_id": "o1"}, {"observation_id": "o2"}], updated["observations"])
+
+        with self.assertRaisesRegex(ValueError, "duplicate observation_id"):
+            self.mod.append_observation(updated, {"observation_id": "o2"})
+
+    def test_active_requires_two_independent_traces_and_human_approval(self):
+        policy = {
+            "version": "1.0.0",
+            "rules": [
+                {
+                    "rule_id": "r1",
+                    "state": "CANDIDATE",
+                    "selector": {"section": "gallery"},
+                    "effects": {"prop_density": "low"},
+                    "evidence_ids": ["o1", "o2"],
+                    "human_approved": False,
+                }
+            ],
+        }
+        observations = {
+            "observations": [
+                {
+                    "observation_id": "o1",
+                    "listing_id": "1",
+                    "block_id": "02",
+                    "source_hash": "a",
+                    "root_incident": "props",
+                },
+                {
+                    "observation_id": "o2",
+                    "listing_id": "2",
+                    "block_id": "02",
+                    "source_hash": "b",
+                    "root_incident": "props",
+                },
+            ]
+        }
+
+        with self.assertRaisesRegex(ValueError, "human approval"):
+            self.mod.promote_rule(policy, "r1", observations, "ACTIVE")
+
+    def test_validate_cli_succeeds_for_canonical_root(self):
+        result = subprocess.run(
+            [sys.executable, "tools/visual_harness.py", "validate", "--root", "knowledge/visual_harness"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":
