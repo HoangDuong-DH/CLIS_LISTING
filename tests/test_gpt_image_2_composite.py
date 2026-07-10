@@ -86,6 +86,22 @@ class GptImageCompositeBackendTests(unittest.TestCase):
             mod.extract_generated_artifacts(output),
         )
 
+    def test_rejects_png_prefix_tokens_without_truncating_to_existing_png(self):
+        mod = load_backend()
+
+        with tempfile.TemporaryDirectory() as td:
+            valid = self._generated_png(td, "foo.png")
+            invalid_tokens = (
+                f'generated image: "{valid}.tmp"\n'
+                f"generated image: {valid}123\n"
+                f"generated image: {valid}.bak\n"
+                f"generated image: {valid}/child\n"
+            )
+
+            self.assertEqual([], mod.extract_generated_artifacts(invalid_tokens))
+            with self.assertRaises(RuntimeError):
+                mod.select_session_artifact(invalid_tokens, 0)
+
     def test_select_deduplicates_same_resolved_artifact_identity(self):
         mod = load_backend()
 
@@ -106,6 +122,20 @@ class GptImageCompositeBackendTests(unittest.TestCase):
             candidate = root / "generated_images" / ".." / "outside.png"
 
             with self.assertRaisesRegex(RuntimeError, "generated_images"):
+                mod.select_session_artifact(f"generated image: {candidate}\n", 0)
+
+    def test_select_rejects_traversal_into_different_generated_images_root(self):
+        mod = load_backend()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "a" / "generated_images").mkdir(parents=True)
+            target = root / "b" / "generated_images" / "target.png"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(self.PNG_BYTES)
+            candidate = root / "a" / "generated_images" / ".." / ".." / "b" / "generated_images" / "target.png"
+
+            with self.assertRaisesRegex(RuntimeError, "declared generated_images"):
                 mod.select_session_artifact(f"generated image: {candidate}\n", 0)
 
     def test_select_rejects_relative_and_unc_artifact_paths(self):
@@ -135,6 +165,25 @@ class GptImageCompositeBackendTests(unittest.TestCase):
                 self.skipTest("symlink creation is not supported in this environment")
 
             with self.assertRaisesRegex(RuntimeError, "generated_images"):
+                mod.select_session_artifact(f"generated image: {link}\n", 0)
+
+    def test_select_rejects_symlink_escape_into_different_generated_images_root(self):
+        mod = load_backend()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            declared_root = root / "a" / "generated_images"
+            declared_root.mkdir(parents=True)
+            target = root / "b" / "generated_images" / "target.png"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(self.PNG_BYTES)
+            link = declared_root / "link.png"
+            try:
+                link.symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlink creation is not supported in this environment")
+
+            with self.assertRaisesRegex(RuntimeError, "declared generated_images"):
                 mod.select_session_artifact(f"generated image: {link}\n", 0)
 
     def test_ambiguous_session_artifacts_fail_closed(self):

@@ -28,7 +28,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 FS_MTIME_TOLERANCE_NS = 2_000_000_000
 GENERATED_IMAGE_PATH_RE = re.compile(
     r"(?P<quote>[\"'`])(?P<qpath>(?:[A-Za-z]:[\\/]|/)[^\r\n\"'`<>|]*?generated_images[\\/][^\r\n\"'`<>|]*?\.png)(?P=quote)"
-    r"|(?P<upath>(?:[A-Za-z]:[\\/]|/)[^\r\n\"'`<>|]*?generated_images[\\/][^\r\n\"'`<>|]*?\.png)",
+    r"|(?P<upath>(?:[A-Za-z]:[\\/]|/)[^\r\n\"'`<>|]*?generated_images[\\/][^\r\n\"'`<>|]*?\.png)(?=$|[\s,;\]\)])",
     re.IGNORECASE,
 )
 
@@ -128,6 +128,14 @@ def _is_inside_generated_images(path):
     return any(part.lower() == "generated_images" for part in Path(path).parts)
 
 
+def _declared_generated_root(path):
+    parts = Path(path).parts
+    for index, part in enumerate(parts):
+        if part.lower() == "generated_images":
+            return Path(*parts[: index + 1])
+    raise RuntimeError("generated artifact path does not declare generated_images root: %s" % path)
+
+
 def _is_supported_absolute_path(path):
     text = str(path)
     if text.startswith("\\\\") or text.startswith("//"):
@@ -145,7 +153,12 @@ def select_session_artifact(output, run_started_ns):
     for artifact in raw_artifacts:
         if not _is_supported_absolute_path(artifact):
             raise RuntimeError("generated artifact is not a supported local absolute path: %s" % artifact)
+        declared_root = _declared_generated_root(artifact).expanduser().resolve(strict=False)
         source = artifact.expanduser().resolve(strict=False)
+        try:
+            source.relative_to(declared_root)
+        except ValueError:
+            raise RuntimeError("resolved generated artifact escaped declared generated_images root: %s" % source)
         identity = _path_identity(source)
         if identity not in seen:
             seen.add(identity)
