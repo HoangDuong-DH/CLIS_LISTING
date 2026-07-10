@@ -33,6 +33,23 @@ class ResolveArtDirectionTests(unittest.TestCase):
             "variants": [],
         }
 
+    def policy_for_effect(self, rule_id, effect, value, ratio=0.2, version="1.1.0"):
+        return {
+            "schema_version": "1.0",
+            "version": version,
+            "rules": [
+                {
+                    "rule_id": rule_id,
+                    "state": "ACTIVE",
+                    "human_approved": True,
+                    "selector": {"section": "phanloai", "archetype": "premium-clean"},
+                    "effects": {"effect": effect, "value": value, "ratio": ratio},
+                    "evidence_ids": ["o1", "o2"],
+                    "technique_ids": ["t-" + value],
+                }
+            ],
+        }
+
     def test_preserves_marketing_contract_and_adds_art_direction(self):
         mod = load_resolver()
         pack = {
@@ -181,6 +198,41 @@ class ResolveArtDirectionTests(unittest.TestCase):
         self.assertEqual(["t-negative-space"], meta["technique_ids"])
         self.assertEqual("1.1.0", meta["policy_version"])
         self.assertEqual(mod.canonical_hash(policy), meta["policy_hash"])
+
+    def test_resolve_block_is_idempotent_with_same_policy(self):
+        mod = load_resolver()
+        block = self.sample_block()
+        block["negative"] = "source locked negative"
+        policy = self.policy_for_effect("r-low", "prop_density", "low")
+
+        first = mod.resolve_block(block, policy)
+        second = mod.resolve_block(first, policy)
+
+        marker = "ART DIRECTION (aesthetic execution; preserve the approved marketing intent):"
+        self.assertEqual(first["prompt"], second["prompt"])
+        self.assertEqual(1, second["prompt"].count(marker))
+        self.assertEqual("source locked negative", second["negative"])
+        self.assertEqual({"prop_density": {"value": "low", "ratio": 0.2}}, second["art_direction"]["learned_effects"])
+
+    def test_resolve_pack_refreshes_changed_policy_suffix(self):
+        mod = load_resolver()
+        block = self.sample_block()
+        block["negative"] = "source locked negative"
+        old_policy = self.policy_for_effect("r-low", "prop_density", "low", ratio=0.2, version="1.1.0")
+        new_policy = self.policy_for_effect("r-high", "prop_density", "high", ratio=0.8, version="1.2.0")
+
+        first = mod.resolve_pack({"listing_id": "1", "blocks": [block]}, old_policy)
+        refreshed = mod.resolve_pack(first, new_policy)
+        refreshed_block = refreshed["blocks"][0]
+
+        self.assertEqual("source locked negative", refreshed_block["negative"])
+        self.assertEqual({"prop_density": {"value": "high", "ratio": 0.8}}, refreshed_block["art_direction"]["learned_effects"])
+        self.assertEqual(["r-high"], refreshed["art_direction_meta"]["rule_ids"])
+        self.assertEqual(["t-high"], refreshed["art_direction_meta"]["technique_ids"])
+        self.assertEqual("1.2.0", refreshed["art_direction_meta"]["policy_version"])
+        self.assertIn("prop_density=high", refreshed_block["prompt"])
+        self.assertNotIn("prop_density=low", refreshed_block["prompt"])
+        self.assertEqual(1, refreshed_block["prompt"].count("ART DIRECTION (aesthetic execution; preserve the approved marketing intent):"))
 
     def test_policy_schema_version_is_used_when_policy_version_is_absent(self):
         mod = load_resolver()

@@ -21,6 +21,9 @@ if str(ROOT) not in sys.path:
 from tools.visual_harness import canonical_hash, compile_effects, load_policy, select_active_rules
 
 
+ART_DIRECTION_MARKER = "ART DIRECTION (aesthetic execution; preserve the approved marketing intent):"
+
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -169,6 +172,14 @@ def _append_negative(original, addition):
     return original.rstrip(".") + "; " + addition
 
 
+def strip_resolver_suffix(prompt):
+    prompt = str(prompt or "")
+    marker_index = prompt.find(ART_DIRECTION_MARKER)
+    if marker_index == -1:
+        return prompt.strip()
+    return prompt[:marker_index].rstrip()
+
+
 def _is_handheld_block(block):
     text = _joined_block_text(block)
     return any(k in text for k in ("hand", "hold", "held", "holds", "holding", "cầm", "nắm"))
@@ -245,6 +256,16 @@ def art_direction_prompt(ad):
     ]
     for rule in ad["aesthetic_rules"]:
         lines.append("- " + rule)
+    learned_effects = ad.get("learned_effects") or {}
+    if learned_effects:
+        effects = []
+        for effect_name in sorted(learned_effects):
+            descriptor = learned_effects[effect_name]
+            effects.append(
+                "%s=%s (ratio %s)"
+                % (effect_name, descriptor.get("value"), descriptor.get("ratio"))
+            )
+        lines.append("- Learned policy effects: " + "; ".join(effects) + ".")
     lines.append("- Avoid: " + "; ".join(ad["avoid"]) + ".")
     lines.append(
         "- Native edit accepted: keep product faithful and commercially believable; label may be re-rendered but must not invent or alter major brand/SKU/claim wording."
@@ -385,7 +406,8 @@ def _execution_negative_prompt(source_negative, execution_negative):
 
 def resolve_block(block, policy=None, policy_hash=None):
     resolved = copy.deepcopy(block)
-    original_prompt = str(resolved.get("prompt") or "").strip()
+    original_prompt = strip_resolver_suffix(resolved.get("prompt"))
+    resolved["prompt"] = original_prompt
     ad = build_art_direction(resolved)
     selected_rules = _selected_policy_rules(policy, ad, resolved)
     learned_effects, applied_rules = _compile_policy_rules(selected_rules)
@@ -394,16 +416,14 @@ def resolve_block(block, policy=None, policy_hash=None):
     if learned_effects:
         ad["learned_effects"] = learned_effects
     resolved["art_direction"] = ad
-    marker = "ART DIRECTION (aesthetic execution; preserve the approved marketing intent):"
-    if marker not in original_prompt:
-        prompt_parts = [original_prompt, art_direction_prompt(ad)]
-        contract = execution_contract_prompt(resolved)
-        if contract:
-            prompt_parts.append(contract)
-        negative_prompt = _execution_negative_prompt(resolved.get("negative"), execution_negative)
-        if negative_prompt:
-            prompt_parts.append(negative_prompt)
-        resolved["prompt"] = "\n\n".join(part for part in prompt_parts if part).strip()
+    prompt_parts = [original_prompt, art_direction_prompt(ad)]
+    contract = execution_contract_prompt(resolved)
+    if contract:
+        prompt_parts.append(contract)
+    negative_prompt = _execution_negative_prompt(resolved.get("negative"), execution_negative)
+    if negative_prompt:
+        prompt_parts.append(negative_prompt)
+    resolved["prompt"] = "\n\n".join(part for part in prompt_parts if part).strip()
     resolved["art_direction"]["policy_rule_ids"] = _rule_ids(applied_rules)
     resolved["art_direction"]["policy_technique_ids"] = _technique_ids(applied_rules)
     return resolved
