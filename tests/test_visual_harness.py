@@ -178,6 +178,106 @@ class VisualHarnessTests(unittest.TestCase):
 
         self.assertTrue(any("ACTIVE requires human_approved=true" in e for e in errors))
 
+    def test_select_active_rules_requires_valid_active_human_approved_exact_match_and_sorted_rule_ids(self):
+        policy = {
+            "schema_version": "1.0.0",
+            "rules": [
+                {
+                    "rule_id": "b",
+                    "state": "ACTIVE",
+                    "selector": {"section": "gallery", "surface": "front"},
+                    "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
+                    "evidence_ids": ["o1", "o2"],
+                    "human_approved": True,
+                },
+                {
+                    "rule_id": "a",
+                    "state": "ACTIVE",
+                    "selector": {"section": "gallery"},
+                    "effects": {"effect": "camera", "value": "frontal", "ratio": 1},
+                    "evidence_ids": ["o1", "o2"],
+                    "human_approved": True,
+                },
+                {
+                    "rule_id": "c",
+                    "state": "SHADOW",
+                    "selector": {"section": "gallery"},
+                    "effects": {"effect": "lighting", "value": "soft", "ratio": 0.2},
+                    "evidence_ids": ["o1", "o2"],
+                    "human_approved": False,
+                },
+                {
+                    "rule_id": "d",
+                    "state": "ACTIVE",
+                    "selector": {"section": "gallery", "surface": "back"},
+                    "effects": {"effect": "spacing", "value": "wide", "ratio": 0.7},
+                    "evidence_ids": ["o1", "o2"],
+                    "human_approved": True,
+                },
+            ],
+        }
+
+        selected = self.mod.select_active_rules(policy, {"section": "gallery", "surface": "front"})
+
+        self.assertEqual(["a", "b"], [rule["rule_id"] for rule in selected])
+
+    def test_select_active_rules_fails_closed_on_invalid_policy(self):
+        policy = {
+            "schema_version": "1.0.0",
+            "rules": [
+                {
+                    "rule_id": "bad",
+                    "state": "ACTIVE",
+                    "selector": {"brand": "x"},
+                    "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
+                    "evidence_ids": ["o1", "o2"],
+                    "human_approved": True,
+                }
+            ],
+        }
+
+        with self.assertRaises(ValueError):
+            self.mod.select_active_rules(policy, {"section": "gallery"})
+
+    def test_compile_effects_allows_identical_values_and_sorts_rule_ids(self):
+        effects, conflicts = self.mod.compile_effects(
+            [
+                {
+                    "rule_id": "b",
+                    "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
+                },
+                {
+                    "rule_id": "a",
+                    "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
+                },
+            ]
+        )
+
+        self.assertEqual(
+            {"prop_density": {"value": "low", "ratio": 0.5}},
+            effects,
+        )
+        self.assertEqual([], conflicts)
+
+    def test_compile_effects_returns_deterministic_conflict_when_values_differ(self):
+        effects, conflicts = self.mod.compile_effects(
+            [
+                {
+                    "rule_id": "b",
+                    "effects": {"effect": "prop_density", "value": "medium", "ratio": 0.5},
+                },
+                {
+                    "rule_id": "a",
+                    "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
+                },
+            ]
+        )
+
+        self.assertEqual({}, effects)
+        self.assertEqual(1, len(conflicts))
+        self.assertEqual("prop_density", conflicts[0]["effect"])
+        self.assertEqual(["a", "b"], conflicts[0]["rule_ids"])
+
     def test_canonical_knowledge_files_validate(self):
         mod = self.mod
         exemplars = mod.load_json(ROOT / "knowledge" / "visual_harness" / "exemplars.json")

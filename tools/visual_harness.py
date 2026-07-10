@@ -243,6 +243,120 @@ def validate_policy(data):
     return errors
 
 
+def _raise_for_policy_errors(policy):
+    errors = validate_policy(policy)
+    if errors:
+        raise ValueError("; ".join(errors))
+
+
+def _sorted_rule_ids(rules):
+    return sorted(rules, key=lambda rule: str(rule.get("rule_id", "")))
+
+
+def select_active_rules(policy, context):
+    _raise_for_policy_errors(policy)
+    if not isinstance(context, dict):
+        raise ValueError("context must be an object")
+
+    selected = []
+    for rule in policy.get("rules", []):
+        if not isinstance(rule, dict):
+            continue
+        if rule.get("state") != "ACTIVE" or rule.get("human_approved") is not True:
+            continue
+        selector = rule.get("selector", {})
+        if all(context.get(key) == value for key, value in selector.items()):
+            selected.append(copy.deepcopy(rule))
+    return _sorted_rule_ids(selected)
+
+
+def _effect_descriptor(effect):
+    return {
+        "value": effect.get("value"),
+        "ratio": effect.get("ratio"),
+    }
+
+
+def compile_effects(rules):
+    if not isinstance(rules, list):
+        raise ValueError("rules must be a list")
+
+    for index, rule in enumerate(rules):
+        prefix = "rules[%d]" % index
+        if not isinstance(rule, dict):
+            raise ValueError(prefix + " must be an object")
+        rule_id = rule.get("rule_id")
+        if not isinstance(rule_id, str) or not rule_id.strip():
+            raise ValueError(prefix + " rule_id must be a nonempty string")
+        effects = rule.get("effects")
+        if not isinstance(effects, dict):
+            raise ValueError(prefix + " effects must be an object")
+        effect_keys = set(effects)
+        unknown_keys = sorted(effect_keys - ALLOWED_EFFECT_KEYS)
+        if unknown_keys:
+            raise ValueError("%s unknown effect keys: %s" % (prefix, ", ".join(unknown_keys)))
+        missing_keys = sorted(ALLOWED_EFFECT_KEYS - effect_keys)
+        if missing_keys:
+            raise ValueError("%s missing effect keys: %s" % (prefix, ", ".join(missing_keys)))
+        effect = effects.get("effect")
+        if not isinstance(effect, str) or not effect.strip():
+            raise ValueError(prefix + " effect must be a nonempty string")
+        value = effects.get("value")
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(prefix + " value must be a nonempty string")
+        ratio = effects.get("ratio")
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)):
+            raise ValueError(prefix + " ratio must be a number between 0 and 1")
+        if not 0 <= ratio <= 1:
+            raise ValueError(prefix + " ratio must be a number between 0 and 1")
+
+    effect_state = {}
+    for rule in _sorted_rule_ids(rules):
+        effects = rule.get("effects", {})
+        effect_name = effects.get("effect")
+        descriptor = _effect_descriptor(effects)
+        rule_id = str(rule.get("rule_id", ""))
+        state = effect_state.get(effect_name)
+        if state is None:
+            effect_state[effect_name] = {
+                "descriptor": descriptor,
+                "rule_ids": [rule_id],
+                "conflict": False,
+                "conflicting_descriptors": [],
+            }
+            continue
+        if state["conflict"]:
+            state["rule_ids"].append(rule_id)
+            if descriptor not in state["conflicting_descriptors"]:
+                state["conflicting_descriptors"].append(descriptor)
+            continue
+        if state["descriptor"] == descriptor:
+            state["rule_ids"].append(rule_id)
+            continue
+        state["conflict"] = True
+        state["rule_ids"].append(rule_id)
+        state["conflicting_descriptors"] = [state["descriptor"], descriptor]
+
+    compiled = {}
+    conflicts = []
+    for effect_name in sorted(effect_state):
+        state = effect_state[effect_name]
+        if state["conflict"]:
+            conflicts.append(
+                {
+                    "effect": effect_name,
+                    "rule_ids": sorted(state["rule_ids"]),
+                    "values": sorted(
+                        state["conflicting_descriptors"],
+                        key=canonical_hash,
+                    ),
+                }
+            )
+            continue
+        compiled[effect_name] = state["descriptor"]
+    return compiled, conflicts
+
+
 def validate_policy_evidence(policy, observations):
     errors = []
     observation_map = {
