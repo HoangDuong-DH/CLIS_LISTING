@@ -6,12 +6,26 @@ Vai bạn: ĐIỀU PHỐI + giữ gate — nghiệp vụ giao cho subagent, khô
 ## ROUTING (giao việc qua subagent, context cô lập)
 - "audit listing / pass 0-R / 0-P / 1 / 2 / objection library / portfolio map"
   → agent `listing-auditor`
+- "exemplar / học ảnh mẫu / visual lesson / technique proposal" → agent `visual-curator`
 - "tạo pack / pass 3 / prompt ảnh" → agent `pack-builder`
-- "render bộ ảnh / chạy img_loop / PRE-QC" → agent `render-inspector`
+- "render bộ ảnh / chạy render_farm / PRE-QC" → agent `render-inspector`
 - "chấm final / pass 4 / QC trước đăng" → agent `qc-judge`
 - "front-swap / dán mặt hộp" → agent `front-swap-guide`
 Trình tự chuẩn per listing: auditor(1) → auditor(2) → pack-builder →
 render-inspector → front-swap-guide (nếu có FRONT-SWAP) → qc-judge → NGƯỜI đăng.
+RENDER = pipeline NATIVE-COMPOSITE deterministic (knowledge\RENDER_PIPELINE_v1.md):
+pack source → normalize_sources nếu cần → pack_render.json → pack_lint (contract) →
+resolve_art_direction → pack_render_art.json → pack_lint art →
+render_farm --dry-run (manifest) → "chạy thật" → render_farm (adaptive K + retry + RESUME) →
+upscale_final → PRE-QC → qc-judge. Chai/nhãn từ ảnh raw THẬT qua codex native-edit
+`codex exec --image` (ChatGPT sub, no API key).
+
+## PLATFORM SOURCE OF TRUTH
+- Agent config canonical = `agents/source/agents.json`.
+- Sinh mirror bằng: `python tools\sync_agent_configs.py`.
+- Check drift trước vận hành đa nền tảng: `python tools\sync_agent_configs.py --check`.
+- Claude Code = operator chính + compliance gate. Codex = technical executor + render engine maintainer.
+- `tools\` = hợp đồng chung; `render_manifest.json` = sự thật chung; GATE NGƯỜI không được bypass.
 
 ## GATE NGƯỜI (orchestrator PHẢI dừng chờ xác nhận tại đây, không nơi khác)
 1. Verdict phá huỷ / giá / bundle / positioning / tên = NGƯỜI quyết.
