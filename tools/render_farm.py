@@ -14,7 +14,8 @@
 #
 # Worker CƠ HỌC: chỉ đọc task đã compile -> gọi backend -> lưu ảnh. Không tự hiểu lại pack.
 # reasoning_effort thấp CHỈ ở worker render (env GIMG_EFFORT), KHÔNG cho pack-builder/QC.
-import argparse, hashlib, json, os, re, subprocess, sys, threading, time
+import argparse, hashlib, json, os, re, shutil, struct, subprocess, sys, threading, time
+from pathlib import Path
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -23,6 +24,14 @@ except Exception:
 
 SIZE_MAP = {"1:1": "1024x1024", "3:4": "1024x1536", "4:3": "1536x1024"}
 CAP_RE = ("at capacity", "rate limit", "rate-limit", "overloaded", "try again", "temporarily", "timed out", "429")
+DEFAULT_BACKEND = "tools/gpt_image_2_composite.py"
+
+
+def effective_codex_kmax(kmax, allow_parallel_codex=False):
+    if allow_parallel_codex:
+        return max(1, int(kmax))
+    return 1
+
 
 def to_bash_path(p):
     """Windows path -> git-bash /drive/ để subprocess bash mở được (né lỗi space/backslash)."""
@@ -38,6 +47,117 @@ def log(m):
 
 def sha12(s):
     return hashlib.sha256(s.encode("utf-8") if isinstance(s, str) else s).hexdigest()[:12]
+
+def file_sha12(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()[:12]
+
+def ordered_source_hash(paths):
+    digest = hashlib.sha256()
+    for index, path in enumerate(paths):
+        p = Path(path)
+        try:
+            raw = p.read_bytes()
+        except OSError as e:
+            raise RuntimeError("source hash failed for %s: %s" % (p, e))
+        digest.update(str(index).encode("ascii"))
+        digest.update(b"\0")
+        digest.update(p.name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(hashlib.sha256(raw).digest())
+    return digest.hexdigest()[:12]
+
+def build_task_identity(task, pack_hash, backend_hash, template_hash, model_id):
+    source_order = list(task.get("source_order") or [Path(f).name for f in task.get("files", [])])
+    prompt = task.get("prompt")
+    prompt_bytes_hash = sha12(prompt) if prompt is not None else task.get("prompt_hash", "none")
+    identity = {
+        "prompt_hash": task.get("prompt_hash", prompt_bytes_hash),
+        "prompt_bytes_hash": prompt_bytes_hash,
+        "source_hash": task.get("source_hash", "none"),
+        "source_order": source_order,
+        "requested_size": task.get("size") or task.get("requested_size"),
+        "pack_hash": pack_hash,
+        "policy_hash": task.get("policy_hash", "none"),
+        "backend_hash": backend_hash,
+        "template_hash": template_hash,
+        "model_id": model_id,
+    }
+    canonical = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    identity["task_identity_hash"] = hashlib.sha256(canonical).hexdigest()[:12]
+    return identity
+
+def bind_task_identities(tasks, backend_hash="unknown", template_hash="none", model_id="gpt-image-2"):
+    pack_hashes = {}
+    for task in tasks:
+        pack = task.get("pack_path")
+        if pack not in pack_hashes:
+            pack_hashes[pack] = file_sha12(pack) if pack else "none"
+        task["identity"] = build_task_identity(task, pack_hashes[pack], backend_hash, template_hash, model_id)
+    return tasks
+
+def resolve_backend_script(backend_script):
+    backend = backend_script
+    if not os.path.isfile(backend):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cand = os.path.join(root, backend)
+        if os.path.isfile(cand):
+            backend = cand
+    if not os.path.isfile(backend):
+        raise RuntimeError("backend-script không tìm thấy: %s" % backend_script)
+    try:
+        backend_hash = file_sha12(backend)
+    except OSError as e:
+        raise RuntimeError("backend hash failed for %s: %s" % (backend, e))
+    return backend, backend_hash
+
+def parse_size(size):
+    w, h = str(size).lower().replace(" ", "").split("x", 1)
+    return int(w), int(h)
+
+def validate_png(path, expected_size):
+    path = Path(path)
+    if not path.is_file():
+        return False, "missing output PNG", None
+    try:
+        with path.open("rb") as f:
+            sig = f.read(8)
+            if sig != b"\x89PNG\r\n\x1a\n":
+                return False, "not a PNG file", None
+            length = struct.unpack(">I", f.read(4))[0]
+            ctype = f.read(4)
+            if ctype != b"IHDR" or length < 8:
+                return False, "invalid PNG IHDR", None
+            width, height = struct.unpack(">II", f.read(8))
+    except Exception as e:
+        return False, "cannot read PNG: %s" % e, None
+    if width <= 0 or height <= 0:
+        return False, "invalid PNG dimensions", None
+    try:
+        exp_w, exp_h = parse_size(expected_size)
+        if width * exp_h != height * exp_w:
+            return False, "PNG aspect %dx%d does not match requested %s" % (width, height, expected_size), (width, height)
+    except Exception:
+        return False, "invalid expected size: %s" % expected_size, (width, height)
+    return True, "ok", (width, height)
+
+def build_backend_cmd(task, backend, input_flag, backend_timeout_sec=None, backend_retries=1, single_pass=True):
+    backend_s = str(backend)
+    if backend_s.lower().endswith(".py"):
+        cmd = [sys.executable, backend_s, task["prompt"], task["output_path"], "--size", task["size"]]
+        if backend_timeout_sec:
+            cmd += ["--timeout-sec", str(backend_timeout_sec)]
+        if backend_retries is not None:
+            cmd += ["--retries", str(backend_retries)]
+        cmd.append("--single-pass" if single_pass else "--allow-self-review")
+    else:
+        cmd = [backend_s, task["prompt"], task["output_path"], "--size", task["size"]]
+    for f in task["files"]:
+        cmd += [input_flag, f]
+    return cmd
 
 def file_sig(path):
     try:
@@ -55,8 +175,19 @@ def build_prompt(b, delta):
     return " ".join(p for p in parts if p)
 
 def resolve_listing_dir(d):
-    """listings/{id} -> (pack, src, out). Ưu tiên pack_render.json."""
-    pack = os.path.join(d, "pack", "pack_render.json")
+    """listings/{id} -> (pack, src, out).
+
+    Prefer art-resolved prompts when they are fresh. If pack_render.json was
+    edited after pack_render_art.json, fall back to the source pack so stale
+    art direction cannot silently drive a render.
+    """
+    pack_base = os.path.join(d, "pack", "pack_render.json")
+    pack_art = os.path.join(d, "pack", "pack_render_art.json")
+    pack = pack_base
+    if os.path.isfile(pack_art) and (
+        not os.path.isfile(pack_base) or os.path.getmtime(pack_art) >= os.path.getmtime(pack_base)
+    ):
+        pack = pack_art
     if not os.path.isfile(pack):
         pack = os.path.join(d, "pack", "pack.json")
     return pack, os.path.join(d, "raw"), os.path.join(d, "out")
@@ -65,6 +196,8 @@ def tasks_from_pack(pack, src, out, only=None):
     d = json.load(open(pack, encoding="utf-8"))
     blocks = d.get("blocks") if isinstance(d, dict) else d
     listing = (d.get("listing") if isinstance(d, dict) else None) or "LISTING"
+    pack_hash = file_sha12(pack)
+    policy_hash = sha12(json.dumps(d.get("policy", {}), ensure_ascii=False, sort_keys=True)) if isinstance(d, dict) else "none"
     tasks = []
     for b in blocks:
         bid = str(b.get("id") or b.get("block") or "?")
@@ -79,14 +212,18 @@ def tasks_from_pack(pack, src, out, only=None):
         for i, delta in enumerate(deltas, 1):
             prompt = build_prompt(b, delta)
             outp = os.path.join(out, "%s_%s_d%d.png" % (listing, bid, i))
-            src_sig = "|".join(file_sig(f) for f in files)
-            tasks.append({
+            source_hash = ordered_source_hash(files) if files else "none"
+            task = {
                 "task_id": "%s_%s_d%d" % (listing, bid, i),
                 "listing_id": listing, "pack_path": pack, "block": bid, "delta_i": i,
                 "prompt": prompt, "prompt_hash": sha12(prompt),
-                "source_hash": sha12(src_sig) if files else "none",
+                "source_hash": source_hash,
+                "source_order": [Path(f).name for f in files],
+                "policy_hash": policy_hash,
                 "files": files, "missing": missing, "size": size, "output_path": outp,
-            })
+            }
+            task["identity"] = build_task_identity(task, pack_hash, "unknown", "none", "gpt-image-2")
+            tasks.append(task)
     return tasks
 
 class Governor:
@@ -120,9 +257,12 @@ class Manifest:
     def __init__(self, path):
         self.path = path; self.lock = threading.Lock()
         self.data = {}
+        self.meta = {}
         if os.path.isfile(path):
             try:
-                self.data = json.load(open(path, encoding="utf-8")).get("tasks", {})
+                raw = json.load(open(path, encoding="utf-8"))
+                self.data = raw.get("tasks", {})
+                self.meta = raw.get("run", {})
             except Exception:
                 self.data = {}
     def get(self, tid):
@@ -130,41 +270,146 @@ class Manifest:
     def put(self, tid, rec):
         with self.lock:
             self.data[tid] = rec
-            tmp = self.path + ".tmp"
-            json.dump({"tasks": self.data}, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-            os.replace(tmp, self.path)
+            self._write()
+    def set_meta(self, meta):
+        with self.lock:
+            self.meta = meta
+            self._write()
+    def _write(self):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"run": self.meta, "tasks": self.data}, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, self.path)
 
-def is_done(task, man):
-    rec = man.get(task["task_id"])
-    if rec and rec.get("status") == "done" and os.path.isfile(task["output_path"]) \
-       and rec.get("prompt_hash") == task["prompt_hash"] and rec.get("source_hash") == task["source_hash"]:
+class RunLock:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.acquired = False
+    def acquire(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if self._is_stale():
+                self.path.unlink()
+                fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            else:
+                raise RuntimeError("render lock exists: %s" % self.path)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("pid=%s\nstarted=%s\n" % (os.getpid(), time.strftime("%Y-%m-%dT%H:%M:%S")))
+        self.acquired = True
+    def release(self):
+        if self.acquired:
+            try:
+                self.path.unlink()
+            except FileNotFoundError:
+                pass
+            self.acquired = False
+    def _is_stale(self):
+        try:
+            text = self.path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        m = re.search(r"pid=(\d+)", text)
+        if not m:
+            return False
+        return not pid_is_running(int(m.group(1)))
+
+def pid_is_running(pid):
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not handle:
+                return ctypes.windll.kernel32.GetLastError() == 5
+            code = wintypes.DWORD()
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            ctypes.windll.kernel32.CloseHandle(handle)
+            return bool(ok) and code.value == 259
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
         return True
+    except OSError:
+        return False
+
+def is_done(task, man, force=False):
+    if force:
+        return False
+    rec = man.get(task["task_id"])
+    if not rec or rec.get("status") != "done":
+        return False
+    if rec.get("prompt_hash") != task["prompt_hash"] or rec.get("source_hash") != task["source_hash"]:
+        return False
+    identity = task.get("identity")
+    if not identity or rec.get("identity") != identity:
+        return False
+    expected_output_hash = rec.get("output_hash")
+    if not expected_output_hash:
+        return False
+    ok_png, _, _ = validate_png(task["output_path"], task["size"])
+    if not ok_png:
+        return False
+    try:
+        return file_sha12(task["output_path"]) == expected_output_hash
+    except OSError:
+        return False
     return False
 
-def run_one(task, backend, input_flag, retries, gov, man, backoffs):
+def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec, backend_timeout_sec, backend_retries, single_pass):
     tid = task["task_id"]
     if task["missing"]:
         man.put(tid, {**_rec(task), "status": "failed", "error": "missing source: " + ",".join(os.path.basename(m) for m in task["missing"])})
         log("  MISSING-SRC   %s" % tid); return "failed"
     man.put(tid, {**_rec(task), "status": "running"})
-    cmd = ["bash", to_bash_path(backend), task["prompt"], to_bash_path(task["output_path"]), "--size", task["size"]]
-    for f in task["files"]:
-        cmd += [input_flag, to_bash_path(f)]
     last = ""
     for attempt in range(1, retries + 1):
+        tmp_out = "%s.tmp.%s.%s.png" % (task["output_path"], os.getpid(), threading.get_ident())
+        try:
+            os.remove(tmp_out)
+        except FileNotFoundError:
+            pass
+        cmd_task = dict(task)
+        cmd_task["output_path"] = tmp_out
+        cmd = build_backend_cmd(
+            cmd_task,
+            backend,
+            input_flag,
+            backend_timeout_sec=backend_timeout_sec,
+            backend_retries=backend_retries,
+            single_pass=single_pass,
+        )
         gov.acquire()
         try:
             t0 = time.time()
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
             dt = round(time.time() - t0, 1)
+        except subprocess.TimeoutExpired as e:
+            dt = round(time.time() - t0, 1)
+            r = None
+            last = "timeout after %ss: %s" % (timeout_sec, (e.stderr or e.stdout or ""))
+        except FileNotFoundError as e:
+            dt = round(time.time() - t0, 1)
+            r = None
+            last = str(e)
         finally:
             gov.release()
-        if r.returncode == 0 and os.path.isfile(task["output_path"]):
+        if r is not None:
+            last = ((r.stderr or "") + "\n" + (r.stdout or ""))[-400:]
+        ok_png, png_msg, actual_size = validate_png(tmp_out, task["size"])
+        if r is not None and r.returncode == 0 and ok_png:
+            os.replace(tmp_out, task["output_path"])
             gov.on_success()
-            man.put(tid, {**_rec(task), "status": "done", "sec": dt, "retry_count": attempt - 1})
+            man.put(tid, {**_rec(task), "status": "done", "sec": dt, "retry_count": attempt - 1, "actual_size": actual_size, "output_hash": file_sha12(task["output_path"])})
             log("  DONE %-22s %ss (try %d)" % (tid, dt, attempt))
             return "done"
-        last = (r.stderr or "")[-400:]
+        if r is not None and r.returncode == 0 and not ok_png:
+            last = png_msg
         cap = any(k in last.lower() for k in CAP_RE)
         man.put(tid, {**_rec(task), "status": "running", "retry_count": attempt, "error": last[-160:]})
         if cap:
@@ -179,22 +424,31 @@ def run_one(task, backend, input_flag, retries, gov, man, backoffs):
     return "failed"
 
 def _rec(t):
-    return {"task_id": t["task_id"], "listing_id": t["listing_id"], "pack_path": t["pack_path"],
+    rec = {"task_id": t["task_id"], "listing_id": t.get("listing_id"), "pack_path": t.get("pack_path"),
             "prompt_hash": t["prompt_hash"], "source_hash": t["source_hash"],
             "output_path": t["output_path"], "backend": "gpt-image-2-composite"}
+    if t.get("identity"):
+        rec["identity"] = t["identity"]
+    return rec
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--listing-dir", action="append", default=[])
     ap.add_argument("--jobs", default=None, help="json = list of listing-dirs")
     ap.add_argument("--pack"); ap.add_argument("--src"); ap.add_argument("--out")
-    ap.add_argument("--backend-script", default="tools/gpt-image-2-composite")
+    ap.add_argument("--backend-script", default=DEFAULT_BACKEND)
     ap.add_argument("--input-flag", default="--input")
     ap.add_argument("--blocks", default=None)
     ap.add_argument("--kstart", type=int, default=2); ap.add_argument("--kmin", type=int, default=1); ap.add_argument("--kmax", type=int, default=4)
-    ap.add_argument("--retries", type=int, default=4)
+    ap.add_argument("--retries", type=int, default=2)
+    ap.add_argument("--timeout-sec", type=int, default=1200)
+    ap.add_argument("--backend-timeout-sec", type=int, default=None, help="timeout for one codex exec inside the backend; default caps at 900s")
+    ap.add_argument("--backend-retries", type=int, default=1, help="backend-internal retries; keep 1 so farm owns retry/manifest state")
+    ap.add_argument("--allow-self-review", action="store_true", help="allow codex backend to self-critique/regenerate; slower, use for isolated rerenders only")
+    ap.add_argument("--allow-parallel-codex", action="store_true", help="permit concurrent codex native image jobs; off by default to avoid generated-image artifact races")
     ap.add_argument("--effort", default=None, help="reasoning_effort worker (low/medium) -> env GIMG_EFFORT")
     ap.add_argument("--manifest", default=None, help="override manifest path")
+    ap.add_argument("--force", action="store_true", help="re-render selected tasks even when manifest hash says done")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
 
@@ -218,13 +472,17 @@ def main():
     man_path = a.manifest or os.path.join(os.path.dirname(triples[0][2]), "render_manifest.json") \
         if len(triples) == 1 else (a.manifest or "render_manifest.json")
     man = Manifest(man_path)
-
-    todo = [t for t in all_tasks if not is_done(t, man)]
-    done_already = len(all_tasks) - len(todo)
-    log("FARM v2: %d tasks (%d done/skip, %d todo). manifest=%s. dry_run=%s" %
-        (len(all_tasks), done_already, len(todo), man_path, a.dry_run))
+    try:
+        backend, runtime_backend_hash = resolve_backend_script(a.backend_script)
+    except RuntimeError as e:
+        sys.exit("FAIL: %s" % e)
+    bind_task_identities(all_tasks, backend_hash=runtime_backend_hash)
 
     if a.dry_run:
+        todo = [t for t in all_tasks if not is_done(t, man, force=a.force)]
+        done_already = len(all_tasks) - len(todo)
+        log("FARM v2: %d tasks (%d done/skip, %d todo). manifest=%s. dry_run=%s" %
+            (len(all_tasks), done_already, len(todo), man_path, a.dry_run))
         for t in todo:
             man.put(t["task_id"], {**_rec(t), "status": "pending"})
             tag = "MISSING-SRC" if t["missing"] else "PLAN"
@@ -237,23 +495,71 @@ def main():
     if a.effort:
         env["GIMG_EFFORT"] = a.effort
     os.environ.update(env)  # subprocess kế thừa
-    # resolve backend-script -> absolute (default tương đối không chạy từ cwd khác harness root)
-    backend = a.backend_script
-    if not os.path.isfile(backend):
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        cand = os.path.join(root, backend)
-        if os.path.isfile(cand):
-            backend = cand
-    if not os.path.isfile(backend):
-        sys.exit("FAIL: backend-script không tìm thấy: %s" % a.backend_script)
-    gov = Governor(a.kstart, a.kmin, a.kmax)
-    backoffs = [60, 180, 300, 300]
-    t0 = time.time(); results = []
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    with ThreadPoolExecutor(max_workers=a.kmax) as ex:
-        futs = {ex.submit(run_one, t, backend, a.input_flag, a.retries, gov, man, backoffs): t for t in todo}
-        for f in as_completed(futs):
-            results.append(f.result())
+    todo = [t for t in all_tasks if not is_done(t, man, force=a.force)]
+    done_already = len(all_tasks) - len(todo)
+    log("FARM v2: %d tasks (%d done/skip, %d todo). manifest=%s. dry_run=%s" %
+        (len(all_tasks), done_already, len(todo), man_path, a.dry_run))
+    run_id = time.strftime("%Y%m%d-%H%M%S")
+    run_root = os.path.dirname(triples[0][2]) if len(triples) == 1 else os.getcwd()
+    lock = RunLock(os.path.join(run_root, ".render.lock"))
+    lock.acquire()
+    try:
+        run_dir = os.path.join(run_root, "render_runs", run_id)
+        os.makedirs(run_dir, exist_ok=True)
+        snap_backend = os.path.join(run_dir, os.path.basename(backend))
+        shutil.copy2(backend, snap_backend)
+        shutil.copy2(__file__, os.path.join(run_dir, "render_farm.py"))
+        for pack, _, _ in triples:
+            if os.path.isfile(pack):
+                shutil.copy2(pack, os.path.join(run_dir, os.path.basename(pack)))
+        try:
+            codex_version = subprocess.run(["codex", "--version"], capture_output=True, text=True, timeout=15).stdout.strip()
+        except Exception as e:
+            codex_version = "unavailable: %s" % e
+        man.set_meta({
+            "run_id": run_id,
+            "run_dir": run_dir,
+            "backend": snap_backend,
+            "backend_hash": file_sha12(snap_backend),
+            "farm_hash": file_sha12(os.path.join(run_dir, "render_farm.py")),
+            "codex_version": codex_version,
+            "input_flag": a.input_flag,
+            "timeout_sec": a.timeout_sec,
+            "allow_parallel_codex": bool(a.allow_parallel_codex),
+        })
+        kmax = effective_codex_kmax(a.kmax, a.allow_parallel_codex)
+        kstart = min(a.kstart, kmax)
+        if kmax != a.kmax:
+            log("FARM concurrency: codex native serialized (effective K=1). Use --allow-parallel-codex only after artifact isolation is proven.")
+        gov = Governor(kstart, a.kmin, kmax)
+        backoffs = [60, 180, 300, 300]
+        backend_timeout_sec = a.backend_timeout_sec
+        if backend_timeout_sec is None:
+            backend_timeout_sec = min(max(60, a.timeout_sec - 120), 900)
+        t0 = time.time(); results = []
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=kmax) as ex:
+            futs = {
+                ex.submit(
+                    run_one,
+                    t,
+                    snap_backend,
+                    a.input_flag,
+                    a.retries,
+                    gov,
+                    man,
+                    backoffs,
+                    a.timeout_sec,
+                    backend_timeout_sec,
+                    a.backend_retries,
+                    not a.allow_self_review,
+                ): t
+                for t in todo
+            }
+            for f in as_completed(futs):
+                results.append(f.result())
+    finally:
+        lock.release()
     ok = results.count("done"); nfail = results.count("failed")
     failed_ids = [tid for tid, rec in man.data.items() if rec.get("status") == "failed"]
     log("\nFARM DONE %.0fs: %d done, %d failed, ceiling K=%d. manifest=%s" %
