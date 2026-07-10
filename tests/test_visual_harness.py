@@ -1,6 +1,7 @@
 import importlib.util
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -235,13 +236,13 @@ class VisualHarnessTests(unittest.TestCase):
 
     def test_active_requires_two_independent_traces_and_human_approval(self):
         policy = {
-            "version": "1.0.0",
+            "schema_version": "1.0.0",
             "rules": [
                 {
                     "rule_id": "r1",
                     "state": "CANDIDATE",
                     "selector": {"section": "gallery"},
-                    "effects": {"prop_density": "low"},
+                    "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
                     "evidence_ids": ["o1", "o2"],
                     "human_approved": False,
                 }
@@ -268,6 +269,229 @@ class VisualHarnessTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "human approval"):
             self.mod.promote_rule(policy, "r1", observations, "ACTIVE")
+
+    def test_validate_policy_evidence_rejects_non_independent_active_evidence(self):
+        policy = {
+            "schema_version": "1.0.0",
+            "rules": [
+                {
+                    "rule_id": "r1",
+                    "state": "ACTIVE",
+                    "selector": {"technique_id": "t1"},
+                    "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
+                    "evidence_ids": ["o1", "o2"],
+                    "human_approved": True,
+                }
+            ],
+        }
+        observations = {
+            "observations": [
+                {
+                    "observation_id": "o1",
+                    "listing_id": "1",
+                    "block_id": "02",
+                    "source_hash": "a",
+                    "root_incident": "props",
+                },
+                {
+                    "observation_id": "o2",
+                    "listing_id": "1",
+                    "block_id": "02",
+                    "source_hash": "a",
+                    "root_incident": "props",
+                },
+            ]
+        }
+
+        errors = self.mod.validate_policy_evidence(policy, observations)
+
+        self.assertTrue(any("independent traces" in error for error in errors))
+
+    def test_validate_cli_rejects_active_with_insufficient_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "exemplars.json").write_text(
+                json.dumps({"schema_version": "1.0.0", "exemplars": []}),
+                encoding="utf-8",
+            )
+            (root / "observations.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0.0",
+                        "observations": [
+                            {
+                                "observation_id": "o1",
+                                "listing_id": "1",
+                                "block_id": "02",
+                                "source_hash": "a",
+                                "root_incident": "props",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root / "techniques.json").write_text(
+                json.dumps({"schema_version": "1.0.0", "techniques": []}),
+                encoding="utf-8",
+            )
+            (root / "policy.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0.0",
+                        "rules": [
+                            {
+                                "rule_id": "r1",
+                                "state": "ACTIVE",
+                                "selector": {"technique_id": "t1"},
+                                "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
+                                "evidence_ids": ["o1", "o2"],
+                                "human_approved": True,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, "tools/visual_harness.py", "validate", "--root", str(root)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("policy evidence", result.stderr)
+
+    def test_validate_cli_rejects_active_with_non_independent_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "exemplars.json").write_text(
+                json.dumps({"schema_version": "1.0.0", "exemplars": []}),
+                encoding="utf-8",
+            )
+            (root / "observations.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0.0",
+                        "observations": [
+                            {
+                                "observation_id": "o1",
+                                "listing_id": "1",
+                                "block_id": "02",
+                                "source_hash": "a",
+                                "root_incident": "props",
+                            },
+                            {
+                                "observation_id": "o2",
+                                "listing_id": "1",
+                                "block_id": "02",
+                                "source_hash": "a",
+                                "root_incident": "props",
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root / "techniques.json").write_text(
+                json.dumps({"schema_version": "1.0.0", "techniques": []}),
+                encoding="utf-8",
+            )
+            (root / "policy.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0.0",
+                        "rules": [
+                            {
+                                "rule_id": "r1",
+                                "state": "ACTIVE",
+                                "selector": {"technique_id": "t1"},
+                                "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
+                                "evidence_ids": ["o1", "o2"],
+                                "human_approved": True,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, "tools/visual_harness.py", "validate", "--root", str(root)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("independent traces", result.stderr)
+
+    def test_intake_rejects_path_traversal_outside_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            outside = root.parent / "outside.png"
+            outside.write_bytes(b"outside")
+            registry = {"schema_version": "1.0.0", "exemplars": []}
+            record = {
+                "exemplar_id": "ex-1",
+                "kind": "POSITIVE",
+                "image_path": "../outside.png",
+                "context": {"section": "gallery"},
+                "allowed_transfer": ["lighting"],
+                "scrub_status": {"identity": "NON_TRANSFERABLE"},
+            }
+
+            with self.assertRaisesRegex(ValueError, "exemplar image must exist under root"):
+                self.mod.intake_exemplar(registry, record, root)
+
+    def test_promote_rejects_malformed_effects(self):
+        policy = {
+            "schema_version": "1.0.0",
+            "rules": [
+                {
+                    "rule_id": "r1",
+                    "state": "CANDIDATE",
+                    "selector": {"technique_id": "t1"},
+                    "effects": {"prop_density": "low"},
+                    "evidence_ids": ["o1", "o2"],
+                    "human_approved": False,
+                }
+            ],
+        }
+        observations = {
+            "observations": [
+                {
+                    "observation_id": "o1",
+                    "listing_id": "1",
+                    "block_id": "02",
+                    "source_hash": "a",
+                    "root_incident": "props",
+                },
+                {
+                    "observation_id": "o2",
+                    "listing_id": "2",
+                    "block_id": "02",
+                    "source_hash": "b",
+                    "root_incident": "props",
+                },
+            ]
+        }
+
+        with self.assertRaisesRegex(ValueError, "unknown effect keys"):
+            self.mod.promote_rule(policy, "r1", observations, "SHADOW")
+
+    def test_write_json_atomic_replaces_existing_file_without_temp_residue(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target = root / "out.json"
+            target.write_text(json.dumps({"old": True}), encoding="utf-8")
+
+            self.mod.write_json_atomic(target, {"new": True})
+
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"new": True})
+            self.assertFalse(any(child.name.startswith(target.name + ".") for child in root.iterdir()))
 
     def test_validate_cli_succeeds_for_canonical_root(self):
         result = subprocess.run(

@@ -2,7 +2,9 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -83,6 +85,31 @@ def intake_exemplar(registry, record, root):
     return result
 
 
+def write_json_atomic(path, value):
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        dir=str(target.parent),
+        prefix=target.name + ".",
+        suffix=".tmp",
+        text=True,
+    )
+    temp_path = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(value, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, target)
+    except Exception:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def append_observation(store, observation):
     result = copy.deepcopy(store)
     observations = _ensure_list_root(result, "observations")
@@ -97,6 +124,9 @@ def append_observation(store, observation):
 def promote_rule(policy, rule_id, observations, target_state, human_approved=False):
     result = copy.deepcopy(policy)
     rules = _ensure_list_root(result, "rules")
+    schema_errors = validate_policy(result)
+    if schema_errors:
+        raise ValueError("; ".join(schema_errors))
     rule = next((item for item in rules if item.get("rule_id") == rule_id), None)
     if rule is None:
         raise ValueError("unknown rule_id: %s" % rule_id)
@@ -119,6 +149,9 @@ def promote_rule(policy, rule_id, observations, target_state, human_approved=Fal
 
     rule["state"] = target_state
     rule["human_approved"] = bool(human_approved) if target_state == "ACTIVE" else False
+    post_errors = validate_policy(result)
+    if post_errors:
+        raise ValueError("; ".join(post_errors))
     return result
 
 
@@ -210,26 +243,58 @@ def validate_policy(data):
     return errors
 
 
-def _load_and_validate(path, loader, validator, label):
-    data = loader(path)
-    errors = validator(data)
-    if errors:
-        raise ValueError("%s invalid: %s" % (label, "; ".join(errors)))
-    return data
+def validate_policy_evidence(policy, observations):
+    errors = []
+    observation_map = {
+        item.get("observation_id"): item
+        for item in observations.get("observations", [])
+        if isinstance(item, dict)
+    }
+    for index, rule in enumerate(policy.get("rules", [])):
+        prefix = "rules[%d]" % index
+        if not isinstance(rule, dict):
+            errors.append(prefix + " must be an object")
+            continue
+        if rule.get("state") != "ACTIVE":
+            continue
+        if rule.get("human_approved") is not True:
+            errors.append(prefix + " ACTIVE requires human_approved=true")
+        evidence_ids = rule.get("evidence_ids", [])
+        missing_ids = [evidence_id for evidence_id in evidence_ids if evidence_id not in observation_map]
+        if missing_ids:
+            errors.append(
+                "%s ACTIVE evidence_ids missing from observations: %s"
+                % (prefix, ", ".join(sorted({str(item) for item in missing_ids})))
+            )
+        evidence = [observation_map[evidence_id] for evidence_id in evidence_ids if evidence_id in observation_map]
+        if len({independent_trace_key(item) for item in evidence}) < 2:
+            errors.append(prefix + " ACTIVE requires at least two independent traces")
+    return errors
 
 
 def validate_cli(root):
     root_path = Path(root)
-    exemplars = _load_and_validate(root_path / "exemplars.json", load_json, validate_exemplars, "exemplars")
-    observations = _load_and_validate(root_path / "observations.json", load_json, validate_observations, "observations")
-    techniques = _load_and_validate(root_path / "techniques.json", load_json, validate_techniques, "techniques")
-    policy = _load_and_validate(root_path / "policy.json", load_json, validate_policy, "policy")
-    return {
-        "exemplars": exemplars,
-        "observations": observations,
-        "techniques": techniques,
-        "policy": policy,
-    }
+    errors = []
+    exemplars = load_json(root_path / "exemplars.json")
+    observations = load_json(root_path / "observations.json")
+    techniques = load_json(root_path / "techniques.json")
+    policy = load_json(root_path / "policy.json")
+
+    for label, data, validator in (
+        ("exemplars", exemplars, validate_exemplars),
+        ("observations", observations, validate_observations),
+        ("techniques", techniques, validate_techniques),
+        ("policy", policy, validate_policy),
+    ):
+        validation_errors = validator(data)
+        if validation_errors:
+            errors.extend("%s invalid: %s" % (label, error) for error in validation_errors)
+
+    evidence_errors = validate_policy_evidence(policy, observations)
+    if evidence_errors:
+        errors.extend("policy evidence invalid: %s" % error for error in evidence_errors)
+
+    return errors
 
 
 def main(argv=None):
@@ -241,7 +306,10 @@ def main(argv=None):
 
     try:
         if args.command == "validate":
-            validate_cli(args.root)
+            errors = validate_cli(args.root)
+            if errors:
+                print("\n".join(errors), file=sys.stderr)
+                return 1
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
