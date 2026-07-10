@@ -370,6 +370,102 @@ class RenderFarmTests(unittest.TestCase):
             rec = next(iter(data["tasks"].values()))
             self.assertNotEqual("none", rec["identity"]["template_hash"])
 
+    def test_high_risk_blocks_schedule_before_simple_product_only(self):
+        mod = load_render_farm()
+        simple_task = {
+            "task_id": "L1_09_d1",
+            "section": "sanpham",
+            "block": "09",
+            "risk_level": "low",
+            "people_present": False,
+            "source_count": 1,
+            "text_mode": "none",
+        }
+        people_task = {
+            "task_id": "L1_01_d1",
+            "section": "key",
+            "block": "01",
+            "risk_level": "high",
+            "people_present": True,
+            "source_count": 1,
+            "text_mode": "overlay",
+        }
+        combo_task = {
+            "task_id": "L1_02_d1",
+            "section": "key",
+            "block": "02",
+            "risk_level": "high",
+            "people_present": False,
+            "source_count": 3,
+            "text_mode": "none",
+        }
+
+        ordered = sorted([simple_task, people_task, combo_task], key=mod.task_priority)
+
+        self.assertEqual(
+            [people_task["task_id"], combo_task["task_id"]],
+            [task["task_id"] for task in ordered[:2]],
+        )
+
+    def test_task_priority_does_not_mutate_generation_contract_fields(self):
+        mod = load_render_farm()
+        task = {
+            "task_id": "L1_01_d1",
+            "block": "01",
+            "risk_level": "high",
+            "people_present": True,
+            "source_count": 2,
+            "text_mode": "overlay",
+            "model": "gpt-image-2",
+            "size": "1024x1536",
+            "quality": "high",
+            "prompt": "original prompt",
+        }
+        before = dict(task)
+
+        mod.task_priority(task)
+
+        self.assertEqual(before, task)
+
+    def test_tasks_from_pack_carries_structured_priority_fields(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            out = root / "out"
+            raw.mkdir()
+            out.mkdir()
+            (raw / "a.png").write_bytes(b"raw-a")
+            (raw / "b.png").write_bytes(b"raw-b")
+            pack = root / "pack_render.json"
+            pack.write_text(
+                json.dumps(
+                    {
+                        "listing": "L1",
+                        "blocks": [
+                            {
+                                "id": "01",
+                                "section": "key",
+                                "risk_level": "high",
+                                "people_present": True,
+                                "text_mode": "overlay",
+                                "source_images": [{"file": "a.png"}, {"file": "b.png"}],
+                                "prompt": "prompt",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            task = mod.tasks_from_pack(str(pack), str(raw), str(out))[0]
+
+            self.assertEqual("key", task["section"])
+            self.assertEqual("high", task["risk_level"])
+            self.assertIs(task["people_present"], True)
+            self.assertEqual("overlay", task["text_mode"])
+            self.assertEqual(2, task["source_count"])
+
     def test_build_backend_cmd_uses_resolved_bash_for_legacy_shell_backend_on_windows_paths(self):
         mod = load_render_farm()
         task = {

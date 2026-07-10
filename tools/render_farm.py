@@ -244,6 +244,58 @@ def resolve_listing_dir(d):
         pack = os.path.join(d, "pack", "pack.json")
     return pack, os.path.join(d, "raw"), os.path.join(d, "out")
 
+def _priority_risk_value(value):
+    if isinstance(value, dict):
+        values = list(value.values())
+    elif isinstance(value, (list, tuple, set)):
+        values = list(value)
+    else:
+        values = [value]
+    text = " ".join(str(v).casefold() for v in values if v is not None)
+    if any(k in text for k in ("critical", "high", "hold", "risk", "claim", "compliance")):
+        return 0
+    if any(k in text for k in ("medium", "mid", "review")):
+        return 1
+    if any(k in text for k in ("low", "safe", "none")):
+        return 2
+    return 2
+
+def _priority_bool(task, *keys):
+    for key in keys:
+        if key in task:
+            value = task.get(key)
+            if isinstance(value, str):
+                return value.strip().casefold() in ("1", "true", "yes", "y", "co", "có", "present")
+            return bool(value)
+    return False
+
+def _priority_source_count(task):
+    for key in ("source_count", "source_image_count", "input_count"):
+        if key in task:
+            try:
+                return int(task.get(key) or 0)
+            except (TypeError, ValueError):
+                return 0
+    return len(task.get("source_order") or task.get("files") or [])
+
+def task_priority(task):
+    risk = _priority_risk_value(task.get("risk") or task.get("risk_level") or task.get("risk_class"))
+    section = str(task.get("section") or "").casefold()
+    block_id = str(task.get("block") or task.get("block_id") or task.get("id") or task.get("task_id") or "")
+    people = _priority_bool(task, "people_present", "has_people", "person_present")
+    multi_source = _priority_source_count(task) > 1 or _priority_bool(task, "multi_source")
+    text_mode = str(task.get("text_mode") or task.get("text") or "").casefold()
+    text_rank = 0 if text_mode and text_mode not in ("none", "no", "false", "0") else 1
+    section_rank = 0 if section == "key" else 1
+    score = (
+        risk * 100
+        + section_rank * 20
+        + (0 if people else 6)
+        + (0 if multi_source else 3)
+        + text_rank
+    )
+    return (score, block_id)
+
 def tasks_from_pack(pack, src, out, only=None):
     with open(pack, encoding="utf-8") as f:
         d = json.load(f)
@@ -269,6 +321,12 @@ def tasks_from_pack(pack, src, out, only=None):
             task = {
                 "task_id": "%s_%s_d%d" % (listing, bid, i),
                 "listing_id": listing, "pack_path": pack, "block": bid, "delta_i": i,
+                "section": b.get("section"),
+                "risk": b.get("risk"),
+                "risk_level": b.get("risk_level"),
+                "people_present": b.get("people_present", b.get("has_people", False)),
+                "source_count": len(b.get("source_images") or []),
+                "text_mode": b.get("text_mode", b.get("text")),
                 "prompt": prompt, "prompt_hash": sha12(prompt),
                 "source_hash": source_hash,
                 "source_order": [Path(f).name for f in files],
@@ -809,7 +867,7 @@ def main():
     bind_task_identities(all_tasks, backend_hash=runtime_backend_hash, template_hash=runtime_template_hash)
 
     if a.dry_run:
-        todo = [t for t in all_tasks if not is_done(t, man, force=a.force)]
+        todo = sorted([t for t in all_tasks if not is_done(t, man, force=a.force)], key=task_priority)
         done_already = len(all_tasks) - len(todo)
         log("FARM v2: %d tasks (%d done/skip, %d todo). manifest=%s. dry_run=%s" %
             (len(all_tasks), done_already, len(todo), man_path, a.dry_run))
@@ -825,7 +883,7 @@ def main():
     if a.effort:
         env["GIMG_EFFORT"] = a.effort
     os.environ.update(env)  # subprocess kế thừa
-    todo = [t for t in all_tasks if not is_done(t, man, force=a.force)]
+    todo = sorted([t for t in all_tasks if not is_done(t, man, force=a.force)], key=task_priority)
     done_already = len(all_tasks) - len(todo)
     log("FARM v2: %d tasks (%d done/skip, %d todo). manifest=%s. dry_run=%s" %
         (len(all_tasks), done_already, len(todo), man_path, a.dry_run))
