@@ -1,6 +1,8 @@
 import importlib.util
 import json
 import os
+import threading
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -492,6 +494,118 @@ class GptImageCompositeBackendTests(unittest.TestCase):
         self.assertEqual(calls[0][1]["encoding"], "utf-8")
         self.assertEqual(calls[0][1]["errors"], "replace")
         self.assertIn("Ti\u1ebfng Vi\u1ec7t", calls[0][1]["input"])
+
+    def test_two_worker_concurrent_sessions_keep_artifact_ownership_isolated(self):
+        mod = load_backend()
+        barrier = threading.Barrier(2)
+        original_run = mod.subprocess.run
+        records = {}
+        record_lock = threading.Lock()
+
+        class Result:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, stdout):
+                self.stdout = stdout
+
+        def fake_run(cmd, **kwargs):
+            work = Path(cmd[cmd.index("-C") + 1])
+            prompt = kwargs["input"]
+            barrier.wait(timeout=5)
+            tag = "alpha" if "alpha" in prompt else "beta"
+            artifact_name = "generated_%s.png" % tag
+            artifact = work / "generated_images" / artifact_name
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            payload = (
+                b"\x89PNG\r\n\x1a\n"
+                + struct.pack(">I", 13)
+                + b"IHDR"
+                + struct.pack(">II", 123 if tag == "alpha" else 124, 123 if tag == "alpha" else 124)
+                + b"\x08\x02\x00\x00\x00"
+                + b"\x00\x00\x00\x00"
+            )
+            artifact.write_bytes(payload)
+            with record_lock:
+                records[tag] = {
+                    "work": work,
+                    "prompt": prompt,
+                    "artifact": artifact,
+                    "payload": payload,
+                    "input_arg": cmd[cmd.index("--image") + 1],
+                }
+            return Result("generated image: %s\n" % artifact)
+
+        mod.subprocess.run = fake_run
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                out_alpha = root / "alpha.png"
+                out_beta = root / "beta.png"
+                inputs_alpha = [root / "alpha-input.png"]
+                inputs_beta = [root / "beta-input.png"]
+                inputs_alpha[0].write_bytes(b"alpha input")
+                inputs_beta[0].write_bytes(b"beta input")
+
+                results = {}
+                errors = []
+
+                def worker(name, prompt, out, inputs):
+                    try:
+                        rc = mod.run_codex(prompt, out, "1024x1024", inputs, 5, 1)
+                        results[name] = {
+                            "rc": rc,
+                            "output": out,
+                            "provenance": json.loads(out.with_suffix(out.suffix + ".provenance.json").read_text(encoding="utf-8")),
+                        }
+                    except BaseException as exc:
+                        errors.append(exc)
+
+                threads = [
+                    threading.Thread(target=worker, args=("alpha", "alpha prompt", out_alpha, inputs_alpha)),
+                    threading.Thread(target=worker, args=("beta", "beta prompt", out_beta, inputs_beta)),
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+
+                self.assertEqual([], errors)
+                self.assertEqual(2, len(results))
+                self.assertEqual(2, len(records))
+
+                alpha = results["alpha"]
+                beta = results["beta"]
+                alpha_sidecar = alpha["output"].with_suffix(alpha["output"].suffix + ".provenance.json")
+                beta_sidecar = beta["output"].with_suffix(beta["output"].suffix + ".provenance.json")
+                alpha_prov = alpha["provenance"]
+                beta_prov = beta["provenance"]
+                alpha_record = records["alpha"]
+                beta_record = records["beta"]
+
+                self.assertEqual(0, alpha["rc"])
+                self.assertEqual(0, beta["rc"])
+                self.assertNotEqual(alpha_record["prompt"], beta_record["prompt"])
+                self.assertNotEqual(alpha_record["input_arg"], beta_record["input_arg"])
+                self.assertNotEqual(alpha_record["work"], beta_record["work"])
+                self.assertNotEqual(alpha_record["artifact"], beta_record["artifact"])
+                self.assertNotEqual(alpha_prov["session_id"], beta_prov["session_id"])
+                self.assertNotEqual(alpha_prov["workdir"], beta_prov["workdir"])
+                self.assertNotEqual(alpha_prov["generated_artifact"], beta_prov["generated_artifact"])
+                self.assertNotEqual(alpha_prov["output_path"], beta_prov["output_path"])
+                self.assertNotEqual(alpha_sidecar, beta_sidecar)
+                self.assertTrue(alpha_sidecar.is_file())
+                self.assertTrue(beta_sidecar.is_file())
+                self.assertEqual(alpha_prov["generated_hash"], alpha_prov["output_hash"])
+                self.assertEqual(beta_prov["generated_hash"], beta_prov["output_hash"])
+                self.assertNotEqual(alpha_prov["generated_hash"], beta_prov["generated_hash"])
+                self.assertEqual(alpha_record["payload"], alpha["output"].read_bytes())
+                self.assertEqual(beta_record["payload"], beta["output"].read_bytes())
+                self.assertNotEqual(alpha["output"].read_bytes(), beta["output"].read_bytes())
+                self.assertEqual(alpha_prov["model_context"]["input_count"], 1)
+                self.assertEqual(beta_prov["model_context"]["input_count"], 1)
+        finally:
+            mod.subprocess.run = original_run
 
 
 if __name__ == "__main__":

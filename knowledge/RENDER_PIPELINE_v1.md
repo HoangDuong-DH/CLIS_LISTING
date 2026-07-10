@@ -88,6 +88,9 @@
   `--allow-parallel-codex`; flag này là experimental, không dùng batch production cho tới khi có bằng chứng isolation.
 - Với backend khác không dùng global Codex generated-images, kstart=2/kmin=1/kmax=4 vẫn là PRIOR. Governor: +1 K sau
   streak success; -1 K + backoff (60/180/300s) khi "at capacity". Ceiling K quan sát = TRẦN THẬT account/backend/ngày.
+- Simulation PASS in unit tests does **not** authorize default `K>1`. A live human-gated pilot must run at least two
+  simultaneous distinct prompts/sources, verify each output + sidecar + task hash belongs to its own task, clear PRE-QC,
+  and only then propose an explicit policy change for the default.
 
 ## GIỚI HẠN / GATE
 - **Trần tốc độ = rate-limit ChatGPT sub.** workers cao quá → "model at capacity" hàng loạt → retry vô ích.

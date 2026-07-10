@@ -651,6 +651,13 @@ class RenderFarmTests(unittest.TestCase):
         self.assertEqual(mod.effective_codex_kmax(1, allow_parallel_codex=False), 1)
         self.assertEqual(mod.effective_codex_kmax(4, allow_parallel_codex=True), 4)
 
+    def test_effective_codex_kmax_requires_explicit_parallel_opt_in(self):
+        mod = load_render_farm()
+
+        self.assertEqual(1, mod.effective_codex_kmax(8))
+        self.assertEqual(1, mod.effective_codex_kmax(8, allow_parallel_codex=False))
+        self.assertEqual(8, mod.effective_codex_kmax(8, allow_parallel_codex=True))
+
     def test_run_lock_refuses_second_holder(self):
         mod = load_render_farm()
         with tempfile.TemporaryDirectory() as td:
