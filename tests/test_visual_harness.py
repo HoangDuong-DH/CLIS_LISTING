@@ -29,7 +29,7 @@ class VisualHarnessTests(unittest.TestCase):
     def test_load_json_reads_utf8_object(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "sample.json"
-            expected = {"schema_version": "1.0.0", "note": "quan sát tiếng Việt"}
+            expected = {"schema_version": "1.0.0", "note": "quan s\u00e1t ti\u1ebfng Vi\u1ec7t"}
             path.write_text(json.dumps(expected, ensure_ascii=False), encoding="utf-8")
 
             self.assertEqual(self.mod.load_json(path), expected)
@@ -163,7 +163,7 @@ class VisualHarnessTests(unittest.TestCase):
                     "rule_id": "r1",
                     "state": "ACTIVE",
                     "selector": {"technique_id": "t1"},
-                    "effects": {"product_occupancy": "large"},
+                    "effects": {"effect": "prop_density", "value": "low", "ratio": 0.5},
                     "evidence_ids": ["obs-1"],
                     "human_approved": False,
                 }
