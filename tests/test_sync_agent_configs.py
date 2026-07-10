@@ -19,6 +19,64 @@ def load_sync_module():
 
 
 class SyncAgentConfigsTests(unittest.TestCase):
+    def test_qc_agents_require_machine_report_and_bounded_action(self):
+        source = json.loads((ROOT / "agents" / "source" / "agents.json").read_text(encoding="utf-8"))
+        by_name = {agent["name"]: agent for agent in source["agents"]}
+
+        render_contract = "\n".join(by_name["render-inspector"]["instructions"])
+        qc_contract = "\n".join(by_name["qc-judge"]["instructions"])
+
+        self.assertIn("PRE-QC readiness report", render_contract)
+        self.assertIn("draft findings", render_contract)
+        self.assertIn("highest-severity", render_contract)
+        self.assertIn("two rerender cap", render_contract)
+        self.assertIn("TIER3_WISH", render_contract)
+
+        self.assertIn("qc/qc_report.json", qc_contract)
+        self.assertIn("does not trust/consume render history or PRE-QC verdict commentary", qc_contract)
+        self.assertIn("resolved intent-qc focus", qc_contract)
+        self.assertIn("R0-R5", qc_contract)
+        self.assertIn("truth/compliance/text kill precedence", qc_contract)
+        self.assertIn("one selected remedy", qc_contract)
+        self.assertIn("fixed remedy taxonomy", qc_contract)
+        self.assertIn("malformed report = HOLD", qc_contract)
+        self.assertIn("no custom LLM remedy", qc_contract)
+
+        for rel in (
+            ".claude/agents/render-inspector.md",
+            ".codex/agents/render-inspector.toml",
+        ):
+            mirror = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("PRE-QC readiness report", mirror)
+            self.assertIn("highest-severity", mirror)
+            self.assertIn("two rerender cap", mirror)
+            self.assertIn("TIER3_WISH", mirror)
+
+        for rel in (
+            ".claude/agents/qc-judge.md",
+            ".codex/agents/qc-judge.toml",
+        ):
+            mirror = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("qc/qc_report.json", mirror)
+            self.assertIn("does not trust/consume render history or PRE-QC verdict commentary", mirror)
+            self.assertIn("R0-R5", mirror)
+            self.assertIn("fixed remedy taxonomy", mirror)
+            self.assertIn("malformed report = HOLD", mirror)
+
+    def test_render_pipeline_documents_intent_aware_qc_latency_contract(self):
+        pipeline = (ROOT / "knowledge" / "RENDER_PIPELINE_v1.md").read_text(encoding="utf-8")
+
+        for phrase in (
+            "python tools/preqc_sheet.py {id}",
+            "machine prechecks before rerender",
+            "shadow learning async",
+            "one QC per stage",
+            "bounded action",
+            "qc/qc_report.json",
+            "python tools/render_farm.py --listing-dir listings/{id} --blocks '02,03' --force",
+        ):
+            self.assertIn(phrase, pipeline)
+
     def test_visual_curator_contains_semantic_guardrails_in_source_and_mirrors(self):
         source = json.loads((ROOT / "agents" / "source" / "agents.json").read_text(encoding="utf-8"))
         visual_curator = next(agent for agent in source["agents"] if agent["name"] == "visual-curator")

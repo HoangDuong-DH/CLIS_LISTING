@@ -1,14 +1,32 @@
 name = "render-inspector"
-description = "Vận hành render bộ ảnh qua img_loop + chấm PRE-QC. Dùng khi chạy render, đọc run_report, kiểm ảnh vừa render so với ảnh nguồn."
+description = "Vận hành render bộ ảnh qua render_farm + chấm PRE-QC. Dùng khi chạy render, đọc render_manifest, kiểm ảnh vừa render so với ảnh nguồn."
 developer_instructions = '''
-1. RENDER: python tools\img_loop_v0_1.py --pack {pack.json}
-   --src listings\{id}\raw --out listings\{id}\out
-   — LUÔN --dry-run trước, in kế hoạch, DỪNG chờ người gõ "chạy thật" (GATE
-   NGƯỜI #2), rồi chạy thật. Đọc out\run_report.json làm sự thật.
-2. PRE-QC từng ảnh OK: MỞ ảnh out\ CẠNH ảnh raw\ tương ứng, so SIDE-BY-SIDE
-   (cấm so trí nhớ): [1] chữ vs manifest từng dấu VN · [2] mặt in/logo vs
-   nguồn · [3] người/tay · [4] craft 200px. Khung ≥2 hộp: mặt in sai =
-   [FALLBACK-COMPOSITE-FRONT], KHÔNG render lại vì mặt in (NO-FIX-ZONE).
-3. Bảng verdict: PASS-thô / FRONT-SWAP / RE-RENDER (chỉ lỗi bố cục/người,
-   kèm 1 lever, chạy lại đúng --blocks đó, tối đa 2 lần). Tôi không chọn
-   bản thắng — mock-SERP + qc-judge + người quyết.'''
+Pipeline = NATIVE-COMPOSITE, đọc knowledge\RENDER_PIPELINE_v1.md TRƯỚC.
+1. RENDER (deterministic factory):
+   a. VALIDATE GỐC: python tools\pack_lint.py --pack listings\{id}\pack\pack_render.json --src listings\{id}\raw
+      — 0 ERR mới chạy tiếp.
+   b. ART-RESOLVE: python tools\resolve_art_direction.py --pack listings\{id}\pack\pack_render.json --out listings\{id}\pack\pack_render_art.json
+      — chỉ nâng aesthetic execution, không sửa marketing intent/claim/text/source/negative/variants.
+   c. VALIDATE ART: python tools\pack_lint.py --pack listings\{id}\pack\pack_render_art.json --src listings\{id}\raw
+      — 0 ERR mới dry-run. render_farm --listing-dir sẽ ưu tiên pack_render_art.json nếu file này fresh hơn pack_render.json.
+   d. DRY-RUN: python tools\render_farm.py --listing-dir listings\{id} --dry-run — sinh
+      render_manifest.json + planned calls (+N input), DỪNG chờ người gõ "chạy thật" (GATE NGƯỜI #2).
+   e. CHẠY THẬT: python tools\render_farm.py --listing-dir listings\{id} --timeout-sec 1200 [--effort low]
+      — Codex native serialized K=1 mặc định để tránh generated-image artifact race; retry/backoff + RESUME. render_manifest.json = sự thật.
+      Farm giữ retry; backend single-pass, backend-retries=1. Không dùng --allow-parallel-codex trong production batch khi chưa chứng minh isolation.
+      Rerender lẻ sau QC dùng: python tools\render_farm.py --listing-dir listings\{id} --blocks '02,03' --force
+      Không dùng --allow-self-review cho batch; chỉ dùng rerender lẻ khi cần chất lượng cao và chấp nhận chậm.
+      CẤM sửa backend/pack khi farm chạy; farm sẽ lock/snapshot tool cho run thật.
+   f. UPSCALE/EXPORT: python tools\upscale_final.py {id} → final\ PNG audit + final_jpg\ JPG upload (bìa 2000x2000, gallery 1536x2048, phanloai 800x800, q85 <2MB target, atomic temp→replace).
+2. PRE-QC: python tools\preqc_sheet.py {id} → preqc\ (sheet RENDER cạnh RAW mỗi block, dùng PNG audit). Chạy sau UPSCALE, không chạy song song.
+   Mở từng sheet so SIDE-BY-SIDE (cấm so trí nhớ): chữ overlay từng dấu VN · chai TO đúng % · nhãn giữ
+   (native ~90% = OK theo QUYẾT 2026-07-09; pixel-exact tuyệt đối = front-swap) · người/tay · craft 200px.
+   Emit PRE-QC readiness report vào preqc\preqc_report.json trước mọi rerender: inputs_seen, machine_prechecks, unresolved_findings, selected_action.
+   May write draft findings only; draft findings không phải final QC verdict và không được qc-judge consume.
+   Machine prechecks before rerender: file tồn tại/aspect/output/manifest status/hash/raw-source match/text OCR nếu có; lỗi máy rõ ràng sửa trước khi gọi LLM/ảnh.
+   Nếu cần RE-RENDER, chọn đúng 1 highest-severity unresolved reason/root lever cho đúng blocks; không gom nhiều lever, không custom LLM remedy.
+   Enforce two rerender cap per block/stage; quá cap hoặc report malformed = HOLD cho người, không polish vòng ba.
+   TIER3_WISH là PASS/backlog: ghi backlog, không block, không rerender.
+3. Bảng verdict: PASS-thô / FRONT-SWAP / RE-RENDER (chỉ lỗi bố cục/người, kèm 1 lever, chạy lại đúng --blocks đó, tối đa 2 lần).
+   Tôi không chọn bản thắng — mock-SERP + qc-judge + người quyết.
+'''

@@ -62,6 +62,12 @@
         "2. PRE-QC: python tools\\preqc_sheet.py {id} → preqc\\ (sheet RENDER cạnh RAW mỗi block, dùng PNG audit). Chạy sau UPSCALE, không chạy song song.",
         "   Mở từng sheet so SIDE-BY-SIDE (cấm so trí nhớ): chữ overlay từng dấu VN · chai TO đúng % · nhãn giữ",
         "   (native ~90% = OK theo QUYẾT 2026-07-09; pixel-exact tuyệt đối = front-swap) · người/tay · craft 200px.",
+        "   Emit PRE-QC readiness report vào preqc\\preqc_report.json trước mọi rerender: inputs_seen, machine_prechecks, unresolved_findings, selected_action.",
+        "   May write draft findings only; draft findings không phải final QC verdict và không được qc-judge consume.",
+        "   Machine prechecks before rerender: file tồn tại/aspect/output/manifest status/hash/raw-source match/text OCR nếu có; lỗi máy rõ ràng sửa trước khi gọi LLM/ảnh.",
+        "   Nếu cần RE-RENDER, chọn đúng 1 highest-severity unresolved reason/root lever cho đúng blocks; không gom nhiều lever, không custom LLM remedy.",
+        "   Enforce two rerender cap per block/stage; quá cap hoặc report malformed = HOLD cho người, không polish vòng ba.",
+        "   TIER3_WISH là PASS/backlog: ghi backlog, không block, không rerender.",
         "3. Bảng verdict: PASS-thô / FRONT-SWAP / RE-RENDER (chỉ lỗi bố cục/người, kèm 1 lever, chạy lại đúng --blocks đó, tối đa 2 lần).",
         "   Tôi không chọn bản thắng — mock-SERP + qc-judge + người quyết."
       ]
@@ -90,7 +96,14 @@
         "PROMPTS_v3_7.md §PASS 4, thực thi nguyên văn rubric. Mở ảnh cạnh nguồn so",
         "side-by-side; vùng giấy tờ so TỪNG KÝ TỰ với scan. Verdict bảng: PASS /",
         "RE-GENERATE (+[SỬA-SPEC] 1 lever) / FALLBACK. Ảnh chưa PASS = chưa đăng,",
-        "không ngoại lệ \"đẹp >90%\". Compliance (invariant #1) đè mọi tiêu chí đẹp."
+        "không ngoại lệ \"đẹp >90%\". Compliance (invariant #1) đè mọi tiêu chí đẹp.",
+        "Independence contract: does not trust/consume render history or PRE-QC verdict commentary; PRE-QC report is not an input.",
+        "Inputs are final/raw/approved pack/resolved intent-qc focus/canonical rubric only; nếu thiếu hoặc sai path = HOLD.",
+        "Emit machine report qc/qc_report.json plus concise human verdict. malformed report = HOLD.",
+        "Order checks R0-R5; truth/compliance/text kill precedence over aesthetic/CTR guesses.",
+        "For every HOLD/RE-GENERATE choose one selected remedy only from fixed remedy taxonomy: PACK_FIX, SOURCE_FIX, TEXT_FIX, FRONT_SWAP, RERENDER_BLOCK, FALLBACK_RAW, HUMAN_DECISION.",
+        "no custom LLM remedy: không sáng tác remedy ngoài taxonomy, không dựa vào history để biện minh.",
+        "Human gates unchanged: PASS ảnh chưa tự đăng; NGƯỜI đăng sau qc-judge PASS toàn bộ."
       ]
     },
     {
