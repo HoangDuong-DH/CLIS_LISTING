@@ -26,6 +26,8 @@ except Exception:
 SIZE_MAP = {"1:1": "1024x1024", "3:4": "1024x1536", "4:3": "1536x1024"}
 CAP_RE = ("at capacity", "rate limit", "rate-limit", "overloaded", "try again", "temporarily", "timed out", "429")
 DEFAULT_BACKEND = "tools/gpt_image_2_composite.py"
+POLICY_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+RESERVED_QC_KEYS = {"qc_report", "qc_findings", "ordered_reason_codes", "selected_remedy", "verdict"}
 
 
 def effective_codex_kmax(kmax, allow_parallel_codex=False):
@@ -56,15 +58,58 @@ def file_sha12(path):
             h.update(chunk)
     return h.hexdigest()[:12]
 
+def _has_learned_effects(blocks):
+    for block in blocks or []:
+        if not isinstance(block, dict):
+            continue
+        art_direction = block.get("art_direction")
+        if isinstance(art_direction, dict) and art_direction.get("learned_effects"):
+            return True
+    return False
+
+def _raise_for_reserved_qc_keys(value, where):
+    if not isinstance(value, dict):
+        return
+    found = sorted(set(value) & RESERVED_QC_KEYS)
+    if found:
+        raise RuntimeError("%s contains reserved QC keys: %s" % (where, ", ".join(found)))
+
 def extract_policy_hash(pack_data, pack_path="<pack>"):
     if not isinstance(pack_data, dict) or "art_direction_meta" not in pack_data:
+        if isinstance(pack_data, dict) and _has_learned_effects(pack_data.get("blocks")):
+            raise RuntimeError("invalid art_direction policy provenance in %s: learned_effects without policy" % pack_path)
         return "none"
     meta = pack_data.get("art_direction_meta")
     if not isinstance(meta, dict):
         raise RuntimeError("invalid art_direction_meta in %s: expected object" % pack_path)
+    blocks = pack_data.get("blocks") if isinstance(pack_data.get("blocks"), list) else []
+    learned_effects = _has_learned_effects(blocks)
     policy_hash = meta.get("policy_hash")
-    if not isinstance(policy_hash, str) or not policy_hash.strip():
+    policy_version = meta.get("policy_version")
+    rule_ids = meta.get("rule_ids")
+    technique_ids = meta.get("technique_ids")
+    fields_present = any(key in meta for key in ("policy_hash", "policy_version", "rule_ids", "technique_ids"))
+    if not fields_present:
+        if learned_effects:
+            raise RuntimeError("invalid art_direction policy provenance in %s: learned_effects without policy" % pack_path)
+        return "none"
+    explicit_none = (
+        "policy_hash" in meta and policy_hash is None
+        and "policy_version" in meta and policy_version is None
+        and "rule_ids" in meta and rule_ids == []
+        and "technique_ids" in meta and technique_ids == []
+    )
+    if explicit_none:
+        if learned_effects:
+            raise RuntimeError("invalid art_direction policy provenance in %s: learned_effects without policy" % pack_path)
+        return "none"
+    if not isinstance(policy_hash, str) or not POLICY_HASH_RE.match(policy_hash):
         raise RuntimeError("invalid art_direction_meta.policy_hash in %s" % pack_path)
+    if not isinstance(policy_version, str) or not policy_version.strip():
+        raise RuntimeError("invalid art_direction_meta.policy_version in %s" % pack_path)
+    for key, values in (("rule_ids", rule_ids), ("technique_ids", technique_ids)):
+        if not isinstance(values, list) or any(not isinstance(item, str) or not item.strip() for item in values) or values != sorted(set(values)):
+            raise RuntimeError("invalid art_direction_meta.%s in %s" % (key, pack_path))
     return policy_hash
 
 def template_hash_for_backend(path):
@@ -304,12 +349,17 @@ def task_priority(task):
 def tasks_from_pack(pack, src, out, only=None):
     with open(pack, encoding="utf-8") as f:
         d = json.load(f)
+    if isinstance(d, dict):
+        _raise_for_reserved_qc_keys(d, "pack")
     blocks = d.get("blocks") if isinstance(d, dict) else d
     listing = (d.get("listing") if isinstance(d, dict) else None) or "LISTING"
     pack_hash = file_sha12(pack)
     policy_hash = extract_policy_hash(d, pack) if isinstance(d, dict) else "none"
     tasks = []
     for b in blocks:
+        _raise_for_reserved_qc_keys(b, "block[%s]" % (b.get("id") or b.get("block") or "?"))
+        if isinstance(b.get("art_direction"), dict):
+            _raise_for_reserved_qc_keys(b.get("art_direction"), "block[%s].art_direction" % (b.get("id") or b.get("block") or "?"))
         bid = str(b.get("id") or b.get("block") or "?")
         if only and bid not in only:
             continue

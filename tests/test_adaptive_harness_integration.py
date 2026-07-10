@@ -120,6 +120,50 @@ class AdaptiveHarnessIntegrationTests(unittest.TestCase):
             self.assertEqual("RENDER", qc_report["selected_remedy"]["remedy_id"])
             self.assertEqual(identity_before, first_tasks[0]["identity"])
 
+    def test_embedded_qc_machine_keys_are_rejected_without_changing_external_qc_identity(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            out = root / "out"
+            raw.mkdir()
+            out.mkdir()
+            (raw / "source.png").write_bytes(b"raw source bytes")
+
+            resolved = self.resolver.resolve_pack(self.pack(), self.policy())
+            clean_pack_path = self.write_pack(root / "clean_pack.json", resolved)
+            clean_bytes = clean_pack_path.read_bytes()
+            clean_tasks = self.farm.tasks_from_pack(str(clean_pack_path), str(raw), str(out))
+            self.farm.bind_task_identities(clean_tasks, backend_hash="backend", template_hash="template", model_id="gpt-image-2")
+            clean_identity = dict(clean_tasks[0]["identity"])
+
+            top_level_qc = json.loads(clean_bytes.decode("utf-8"))
+            top_level_qc["qc_report"] = self.qc.route_findings([], self.rubric)
+            top_level_path = self.write_pack(root / "embedded_top_qc.json", top_level_qc)
+            errors, warnings, count = self.linter.lint_pack(top_level_path, raw)
+            self.assertEqual(1, count)
+            self.assertTrue(any("qc_report" in error for error in errors))
+            with self.assertRaises(RuntimeError):
+                self.farm.tasks_from_pack(str(top_level_path), str(raw), str(out))
+
+            block_qc = json.loads(clean_bytes.decode("utf-8"))
+            block_qc["blocks"][0]["selected_remedy"] = {"remedy_id": "PASS"}
+            block_path = self.write_pack(root / "embedded_block_qc.json", block_qc)
+            errors, warnings, count = self.linter.lint_pack(block_path, raw)
+            self.assertEqual(1, count)
+            self.assertTrue(any("selected_remedy" in error for error in errors))
+            with self.assertRaises(RuntimeError):
+                self.farm.tasks_from_pack(str(block_path), str(raw), str(out))
+
+            qc_report = self.qc.route_findings(
+                [{"reason_code": "R4.AESTHETIC.STYLE", "block_id": "01", "root_lever": "style"}],
+                self.rubric,
+            )
+            self.assertEqual("RENDER", qc_report["selected_remedy"]["remedy_id"])
+            self.assertEqual(clean_bytes, clean_pack_path.read_bytes())
+            clean_tasks_after_qc = self.farm.tasks_from_pack(str(clean_pack_path), str(raw), str(out))
+            self.farm.bind_task_identities(clean_tasks_after_qc, backend_hash="backend", template_hash="template", model_id="gpt-image-2")
+            self.assertEqual(clean_identity, clean_tasks_after_qc[0]["identity"])
+
 
 if __name__ == "__main__":
     unittest.main()

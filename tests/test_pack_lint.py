@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+VALID_POLICY_HASH = "a" * 64
 
 
 def load_pack_lint():
@@ -134,7 +135,7 @@ class PackLintTests(unittest.TestCase):
                 "art_direction_meta": {
                     "mode": "append-only aesthetic execution",
                     "policy_version": "1.1.0",
-                    "policy_hash": "a" * 64,
+                    "policy_hash": VALID_POLICY_HASH,
                     "rule_ids": ["rule-1"],
                     "technique_ids": ["tech-1"],
                 },
@@ -190,6 +191,144 @@ class PackLintTests(unittest.TestCase):
             self.assertEqual(1, blocks)
             self.assertEqual([], errs)
             self.assertEqual([], warns)
+
+    def test_legacy_art_direction_meta_without_policy_fields_passes_without_learned_effects(self):
+        mod = load_pack_lint()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            raw.mkdir()
+            (raw / "source.png").write_bytes(b"raw")
+            pack_path = root / "pack.json"
+            pack_path.write_text(
+                json.dumps(
+                    {
+                        "listing": "L1",
+                        "art_direction_meta": {
+                            "resolver": "tools/resolve_art_direction.py",
+                            "mode": "append-only aesthetic execution",
+                            "contract": "marketing/content/source fields preserved; art_direction appended",
+                        },
+                        "blocks": [
+                            {
+                                "id": "01",
+                                "prompt": "p\n\nART DIRECTION: resolved",
+                                "aspect": "1:1",
+                                "output": "2000x2000",
+                                "source_images": [{"file": "source.png"}],
+                                "variants": [],
+                                "art_direction": {
+                                    "archetype": "premium-clean",
+                                    "risk_level": "LOW_DECORATIVE_NATIVE",
+                                    "qc_focus": ["product shape"],
+                                },
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            errs, warns, blocks = mod.lint_pack(pack_path, raw)
+
+            self.assertEqual(1, blocks)
+            self.assertEqual([], errs)
+
+    def test_partial_policy_provenance_and_rule_ids_without_policy_fail_closed(self):
+        mod = load_pack_lint()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            raw.mkdir()
+            (raw / "source.png").write_bytes(b"raw")
+            pack_path = root / "pack.json"
+            pack_path.write_text(
+                json.dumps(
+                    {
+                        "listing": "L1",
+                        "art_direction_meta": {
+                            "mode": "append-only aesthetic execution",
+                            "policy_version": None,
+                            "policy_hash": None,
+                            "rule_ids": ["rule-1"],
+                            "technique_ids": [],
+                        },
+                        "blocks": [
+                            {
+                                "id": "01",
+                                "prompt": "p",
+                                "aspect": "1:1",
+                                "output": "2000x2000",
+                                "source_images": [{"file": "source.png"}],
+                                "variants": [],
+                                "art_direction": {"archetype": "premium-clean", "risk_level": "LOW_DECORATIVE_NATIVE"},
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            errs, warns, blocks = mod.lint_pack(pack_path, raw)
+
+            self.assertEqual(1, blocks)
+            self.assertTrue(any("policy provenance" in e for e in errs))
+
+    def test_reserved_qc_machine_keys_are_forbidden_but_qc_focus_is_allowed(self):
+        mod = load_pack_lint()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            raw.mkdir()
+            (raw / "source.png").write_bytes(b"raw")
+            pack_path = root / "pack.json"
+            pack_path.write_text(
+                json.dumps(
+                    {
+                        "listing": "L1",
+                        "qc_report": {"verdict": "PASS"},
+                        "blocks": [
+                            {
+                                "id": "01",
+                                "prompt": "p",
+                                "aspect": "1:1",
+                                "output": "2000x2000",
+                                "source_images": [{"file": "source.png"}],
+                                "variants": [],
+                                "selected_remedy": {"remedy_id": "PASS"},
+                                "art_direction": {
+                                    "archetype": "premium-clean",
+                                    "risk_level": "LOW_DECORATIVE_NATIVE",
+                                    "qc_focus": ["allowed render focus"],
+                                },
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            errs, warns, blocks = mod.lint_pack(pack_path, raw)
+
+            self.assertEqual(1, blocks)
+            self.assertTrue(any("qc_report" in e for e in errs))
+            self.assertTrue(any("selected_remedy" in e for e in errs))
+            self.assertFalse(any("qc_focus" in e for e in errs))
+
+    def test_actual_current_legacy_art_pack_lints_zero_errors_when_present(self):
+        mod = load_pack_lint()
+        pack = ROOT / "listings" / "47001955216" / "pack" / "pack_render_art.json"
+        raw = ROOT / "listings" / "47001955216" / "raw"
+        if not pack.is_file() or not raw.is_dir():
+            self.skipTest("current listing 47001955216 pack/raw not present")
+
+        errs, warns, blocks = mod.lint_pack(pack, raw)
+
+        self.assertGreater(blocks, 0)
+        self.assertEqual([], errs)
 
     def test_art_direction_contract_rejects_malformed_meta_effects_and_duplicates(self):
         mod = load_pack_lint()

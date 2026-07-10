@@ -10,6 +10,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+VALID_POLICY_HASH_A = "a" * 64
+VALID_POLICY_HASH_B = "b" * 64
 
 
 def load_render_farm():
@@ -47,6 +49,9 @@ def write_pack(path, policy_hash=None, include_art_meta=False):
         pack["art_direction_meta"] = {}
         if policy_hash is not None:
             pack["art_direction_meta"]["policy_hash"] = policy_hash
+            pack["art_direction_meta"]["policy_version"] = "1.1.0"
+            pack["art_direction_meta"]["rule_ids"] = ["rule-1"]
+            pack["art_direction_meta"]["technique_ids"] = ["tech-1"]
     path.write_text(json.dumps(pack), encoding="utf-8")
 
 
@@ -265,20 +270,20 @@ class RenderFarmTests(unittest.TestCase):
             out.mkdir()
             (raw / "a.png").write_bytes(b"raw")
             pack = root / "pack_render_art.json"
-            write_pack(pack, policy_hash="policy-a", include_art_meta=True)
+            write_pack(pack, policy_hash=VALID_POLICY_HASH_A, include_art_meta=True)
 
             first = mod.tasks_from_pack(str(pack), str(raw), str(out))[0]
             first_identity = mod.build_task_identity(first, "same-pack", "backend", "template", "model")
 
-            write_pack(pack, policy_hash="policy-b", include_art_meta=True)
+            write_pack(pack, policy_hash=VALID_POLICY_HASH_B, include_art_meta=True)
             second = mod.tasks_from_pack(str(pack), str(raw), str(out))[0]
             second_identity = mod.build_task_identity(second, "same-pack", "backend", "template", "model")
 
-            self.assertEqual("policy-a", first["policy_hash"])
-            self.assertEqual("policy-b", second["policy_hash"])
+            self.assertEqual(VALID_POLICY_HASH_A, first["policy_hash"])
+            self.assertEqual(VALID_POLICY_HASH_B, second["policy_hash"])
             self.assertNotEqual(first_identity["task_identity_hash"], second_identity["task_identity_hash"])
 
-    def test_art_direction_meta_without_valid_policy_hash_fails_closed(self):
+    def test_art_direction_meta_without_policy_fields_uses_none_when_no_learned_effects(self):
         mod = load_render_farm()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -290,12 +295,53 @@ class RenderFarmTests(unittest.TestCase):
             pack = root / "pack_render_art.json"
 
             write_pack(pack, include_art_meta=True)
+            task = mod.tasks_from_pack(str(pack), str(raw), str(out))[0]
+
+            self.assertEqual("none", task["policy_hash"])
+
+    def test_art_direction_meta_partial_or_invalid_policy_fails_closed(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            out = root / "out"
+            raw.mkdir()
+            out.mkdir()
+            (raw / "a.png").write_bytes(b"raw")
+            pack = root / "pack_render_art.json"
+
+            write_pack(pack, policy_hash="not-a-64-hex-policy", include_art_meta=True)
             with self.assertRaises(RuntimeError):
                 mod.tasks_from_pack(str(pack), str(raw), str(out))
 
             data = json.loads(pack.read_text(encoding="utf-8"))
-            data["art_direction_meta"]["policy_hash"] = ""
+            data["art_direction_meta"] = {
+                "policy_hash": None,
+                "policy_version": None,
+                "rule_ids": ["rule-1"],
+                "technique_ids": [],
+            }
             pack.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                mod.tasks_from_pack(str(pack), str(raw), str(out))
+
+    def test_art_direction_learned_effects_without_policy_fails_closed(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            out = root / "out"
+            raw.mkdir()
+            out.mkdir()
+            (raw / "a.png").write_bytes(b"raw")
+            pack = root / "pack_render_art.json"
+            write_pack(pack, include_art_meta=True)
+            data = json.loads(pack.read_text(encoding="utf-8"))
+            data["blocks"][0]["art_direction"] = {
+                "learned_effects": {"prop_density": {"value": "low", "ratio": 0.2}}
+            }
+            pack.write_text(json.dumps(data), encoding="utf-8")
+
             with self.assertRaises(RuntimeError):
                 mod.tasks_from_pack(str(pack), str(raw), str(out))
 
@@ -314,6 +360,48 @@ class RenderFarmTests(unittest.TestCase):
             task = mod.tasks_from_pack(str(pack), str(raw), str(out))[0]
 
             self.assertEqual("none", task["policy_hash"])
+
+    def test_tasks_from_pack_rejects_reserved_qc_keys_even_if_lint_is_bypassed(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            out = root / "out"
+            raw.mkdir()
+            out.mkdir()
+            (raw / "a.png").write_bytes(b"raw")
+            pack = root / "pack_render.json"
+            write_pack(pack)
+
+            data = json.loads(pack.read_text(encoding="utf-8"))
+            data["qc_report"] = {"verdict": "PASS"}
+            pack.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                mod.tasks_from_pack(str(pack), str(raw), str(out))
+
+            data.pop("qc_report")
+            data["blocks"][0]["selected_remedy"] = {"remedy_id": "PASS"}
+            pack.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                mod.tasks_from_pack(str(pack), str(raw), str(out))
+
+            data["blocks"][0].pop("selected_remedy")
+            data["blocks"][0]["art_direction"] = {"qc_focus": ["allowed"]}
+            pack.write_text(json.dumps(data), encoding="utf-8")
+            tasks = mod.tasks_from_pack(str(pack), str(raw), str(out))
+            self.assertEqual(1, len(tasks))
+
+    def test_actual_current_legacy_art_pack_uses_none_policy_when_present(self):
+        mod = load_render_farm()
+        pack = ROOT / "listings" / "47001955216" / "pack" / "pack_render_art.json"
+        raw = ROOT / "listings" / "47001955216" / "raw"
+        if not pack.is_file() or not raw.is_dir():
+            self.skipTest("current listing 47001955216 pack/raw not present")
+
+        tasks = mod.tasks_from_pack(str(pack), str(raw), str(pack.parent / "out-test"))
+
+        self.assertGreater(len(tasks), 0)
+        self.assertEqual({"none"}, {task["policy_hash"] for task in tasks})
 
     def test_template_hash_for_python_backend_tracks_build_full_prompt_body(self):
         mod = load_render_farm()

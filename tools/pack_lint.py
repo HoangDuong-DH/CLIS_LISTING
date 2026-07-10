@@ -12,6 +12,7 @@ except Exception:
 ASPECTS = {"1:1", "3:4", "4:3"}
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 CONFLICT_KEYS = {"conflicts", "conflict_diagnostics", "unresolved_conflicts", "policy_conflicts"}
+RESERVED_QC_KEYS = {"qc_report", "qc_findings", "ordered_reason_codes", "selected_remedy", "verdict"}
 
 def _safe_source_path(src, filename):
     if not filename or os.path.isabs(filename):
@@ -33,13 +34,27 @@ def _has_unresolved_conflicts(value):
         return False
     return any(value.get(key) for key in CONFLICT_KEYS)
 
+def _has_learned_effects(blocks):
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        art_direction = block.get("art_direction")
+        if isinstance(art_direction, dict) and art_direction.get("learned_effects"):
+            return True
+    return False
+
+def _validate_no_reserved_qc_keys(value, where, errs):
+    if not isinstance(value, dict):
+        return
+    for key in sorted(set(value) & RESERVED_QC_KEYS):
+        errs.append("%s contains reserved QC key: %s" % (where, key))
+
 def _validate_art_direction_meta(d, errs):
     meta_present = "art_direction_meta" in d
     blocks = d.get("blocks") if isinstance(d.get("blocks"), list) else []
-    has_art_direction = any(isinstance(block, dict) and "art_direction" in block for block in blocks)
     if not meta_present:
-        if has_art_direction:
-            errs.append("art_direction_meta missing while block has art_direction")
+        if _has_learned_effects(blocks):
+            errs.append("art_direction.learned_effects missing policy provenance")
         return None
 
     meta = d.get("art_direction_meta")
@@ -50,20 +65,46 @@ def _validate_art_direction_meta(d, errs):
     if not isinstance(meta.get("mode"), str) or not meta.get("mode").strip():
         errs.append("art_direction_meta.mode must be nonempty string")
 
-    policy_version = meta.get("policy_version")
-    if policy_version is not None and (not isinstance(policy_version, str) or not policy_version.strip()):
-        errs.append("art_direction_meta.policy_version must be string or null")
-
-    policy_hash = meta.get("policy_hash")
-    if policy_hash is not None and (not isinstance(policy_hash, str) or not HEX64_RE.match(policy_hash)):
-        errs.append("art_direction_meta.policy_hash malformed")
-
-    for key in ("rule_ids", "technique_ids"):
-        if not _is_sorted_unique_strings(meta.get(key)):
-            errs.append("art_direction_meta.%s must be sorted unique string list" % key)
-
     if _has_unresolved_conflicts(meta):
         errs.append("art_direction_meta has unresolved conflict diagnostics")
+
+    policy_hash_present = "policy_hash" in meta
+    policy_version_present = "policy_version" in meta
+    rule_ids_present = "rule_ids" in meta
+    technique_ids_present = "technique_ids" in meta
+    policy_hash = meta.get("policy_hash")
+    policy_version = meta.get("policy_version")
+    rule_ids = meta.get("rule_ids")
+    technique_ids = meta.get("technique_ids")
+    learned_effects = _has_learned_effects(blocks)
+
+    if not any((policy_hash_present, policy_version_present, rule_ids_present, technique_ids_present)):
+        if learned_effects:
+            errs.append("art_direction.learned_effects missing policy provenance")
+        return meta
+
+    explicit_none = (
+        policy_hash_present and policy_hash is None
+        and policy_version_present and policy_version is None
+        and rule_ids_present and rule_ids == []
+        and technique_ids_present and technique_ids == []
+    )
+    if explicit_none:
+        if learned_effects:
+            errs.append("art_direction.learned_effects missing policy provenance")
+        return meta
+
+    real_policy_hash = isinstance(policy_hash, str) and bool(HEX64_RE.match(policy_hash))
+    real_policy_version = isinstance(policy_version, str) and bool(policy_version.strip())
+    if not real_policy_hash:
+        errs.append("art_direction_meta.policy_hash malformed")
+    if not real_policy_version:
+        errs.append("art_direction_meta.policy_version must be nonempty string with real policy")
+    for key, values in (("rule_ids", rule_ids), ("technique_ids", technique_ids)):
+        if not _is_sorted_unique_strings(values):
+            errs.append("art_direction_meta.%s must be sorted unique string list" % key)
+    if (rule_ids or technique_ids or learned_effects) and not (real_policy_hash and real_policy_version):
+        errs.append("art_direction_meta has policy provenance fields without real policy provenance")
 
     return meta
 
@@ -71,7 +112,7 @@ def _validate_learned_effects(tag, learned_effects, meta, errs):
     if not isinstance(learned_effects, dict):
         errs.append("%s art_direction.learned_effects must be object" % tag)
         return
-    if not meta or not isinstance(meta.get("policy_hash"), str) or not meta.get("rule_ids"):
+    if not meta or not isinstance(meta.get("policy_hash"), str) or not HEX64_RE.match(meta.get("policy_hash", "")) or not isinstance(meta.get("policy_version"), str):
         errs.append("%s art_direction.learned_effects missing policy provenance" % tag)
     for effect_name, descriptor in learned_effects.items():
         if not isinstance(effect_name, str) or not effect_name.strip():
@@ -94,6 +135,7 @@ def _validate_art_direction(tag, art_direction, meta, errs):
     if not isinstance(art_direction, dict):
         errs.append("%s art_direction must be object" % tag)
         return
+    _validate_no_reserved_qc_keys(art_direction, "%s art_direction" % tag, errs)
     if _has_unresolved_conflicts(art_direction):
         errs.append("%s art_direction has unresolved conflict diagnostics" % tag)
     if "execution_negative" in art_direction and not isinstance(art_direction.get("execution_negative"), str):
@@ -119,6 +161,7 @@ def lint_pack(pack_path, src_dir, allow_empty_source=False):
     if not isinstance(d, dict):
         return ["pack phải là object {listing, blocks}"], [], 0
 
+    _validate_no_reserved_qc_keys(d, "pack", errs)
     if not d.get("listing"):
         errs.append("thiếu 'listing'")
     blocks = d.get("blocks")
@@ -129,6 +172,10 @@ def lint_pack(pack_path, src_dir, allow_empty_source=False):
 
     seen = set()
     for i, b in enumerate(blocks):
+        if not isinstance(b, dict):
+            errs.append("block[%s] must be object" % i)
+            continue
+        _validate_no_reserved_qc_keys(b, "block[%s]" % (b.get("id") or b.get("block") or i), errs)
         bid = str(b.get("id") or b.get("block") or "")
         tag = "block[%s]" % (bid or i)
         if not bid:
