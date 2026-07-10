@@ -14,7 +14,7 @@
 #
 # Worker CƠ HỌC: chỉ đọc task đã compile -> gọi backend -> lưu ảnh. Không tự hiểu lại pack.
 # reasoning_effort thấp CHỈ ở worker render (env GIMG_EFFORT), KHÔNG cho pack-builder/QC.
-import argparse, hashlib, json, os, re, shutil, struct, subprocess, sys, threading, time
+import argparse, ast, hashlib, json, os, re, shutil, struct, subprocess, sys, threading, time
 from pathlib import Path
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -54,6 +54,56 @@ def file_sha12(path):
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()[:12]
+
+def extract_policy_hash(pack_data, pack_path="<pack>"):
+    if not isinstance(pack_data, dict) or "art_direction_meta" not in pack_data:
+        return "none"
+    meta = pack_data.get("art_direction_meta")
+    if not isinstance(meta, dict):
+        raise RuntimeError("invalid art_direction_meta in %s: expected object" % pack_path)
+    policy_hash = meta.get("policy_hash")
+    if not isinstance(policy_hash, str) or not policy_hash.strip():
+        raise RuntimeError("invalid art_direction_meta.policy_hash in %s" % pack_path)
+    return policy_hash
+
+def template_hash_for_backend(path):
+    p = Path(path)
+    if not str(p).lower().endswith(".py"):
+        return file_sha12(p)
+    try:
+        source = p.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(p))
+    except (OSError, SyntaxError) as e:
+        raise RuntimeError("template hash failed for %s: %s" % (p, e))
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "build_full_prompt":
+            segment = ast.get_source_segment(source, node)
+            if not segment:
+                raise RuntimeError("template hash failed for %s: cannot read build_full_prompt source" % p)
+            return sha12(segment.encode("utf-8"))
+    raise RuntimeError("template hash failed for %s: missing build_full_prompt" % p)
+
+def resolve_bash_path():
+    for env_name in ("RENDER_FARM_BASH", "GIT_BASH"):
+        override = os.environ.get(env_name)
+        if override and os.path.isfile(override):
+            return override
+    found = shutil.which("bash")
+    if found:
+        return found
+    candidates = []
+    for env_name in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData"):
+        root = os.environ.get(env_name)
+        if root:
+            candidates += [
+                os.path.join(root, "Git", "bin", "bash.exe"),
+                os.path.join(root, "Git", "usr", "bin", "bash.exe"),
+                os.path.join(root, "Programs", "Git", "bin", "bash.exe"),
+            ]
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+    raise RuntimeError("legacy shell backend requires Git Bash/bash; set RENDER_FARM_BASH to bash.exe")
 
 def ordered_source_hash(paths):
     digest = hashlib.sha256()
@@ -144,7 +194,7 @@ def validate_png(path, expected_size):
         return False, "invalid expected size: %s" % expected_size, (width, height)
     return True, "ok", (width, height)
 
-def build_backend_cmd(task, backend, input_flag, backend_timeout_sec=None, backend_retries=1, single_pass=True):
+def build_backend_cmd(task, backend, input_flag, backend_timeout_sec=None, backend_retries=1, single_pass=True, bash_path=None):
     backend_s = str(backend)
     if backend_s.lower().endswith(".py"):
         cmd = [sys.executable, backend_s, task["prompt"], task["output_path"], "--size", task["size"]]
@@ -154,9 +204,10 @@ def build_backend_cmd(task, backend, input_flag, backend_timeout_sec=None, backe
             cmd += ["--retries", str(backend_retries)]
         cmd.append("--single-pass" if single_pass else "--allow-self-review")
     else:
-        cmd = [backend_s, task["prompt"], task["output_path"], "--size", task["size"]]
+        bash = bash_path or resolve_bash_path()
+        cmd = [bash, to_bash_path(backend_s), task["prompt"], to_bash_path(task["output_path"]), "--size", task["size"]]
     for f in task["files"]:
-        cmd += [input_flag, f]
+        cmd += [input_flag, f if backend_s.lower().endswith(".py") else to_bash_path(f)]
     return cmd
 
 def file_sig(path):
@@ -193,11 +244,12 @@ def resolve_listing_dir(d):
     return pack, os.path.join(d, "raw"), os.path.join(d, "out")
 
 def tasks_from_pack(pack, src, out, only=None):
-    d = json.load(open(pack, encoding="utf-8"))
+    with open(pack, encoding="utf-8") as f:
+        d = json.load(f)
     blocks = d.get("blocks") if isinstance(d, dict) else d
     listing = (d.get("listing") if isinstance(d, dict) else None) or "LISTING"
     pack_hash = file_sha12(pack)
-    policy_hash = sha12(json.dumps(d.get("policy", {}), ensure_ascii=False, sort_keys=True)) if isinstance(d, dict) else "none"
+    policy_hash = extract_policy_hash(d, pack) if isinstance(d, dict) else "none"
     tasks = []
     for b in blocks:
         bid = str(b.get("id") or b.get("block") or "?")
@@ -361,7 +413,7 @@ def is_done(task, man, force=False):
         return False
     return False
 
-def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec, backend_timeout_sec, backend_retries, single_pass):
+def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec, backend_timeout_sec, backend_retries, single_pass, bash_path=None):
     tid = task["task_id"]
     if task["missing"]:
         man.put(tid, {**_rec(task), "status": "failed", "error": "missing source: " + ",".join(os.path.basename(m) for m in task["missing"])})
@@ -383,6 +435,7 @@ def run_one(task, backend, input_flag, retries, gov, man, backoffs, timeout_sec,
             backend_timeout_sec=backend_timeout_sec,
             backend_retries=backend_retries,
             single_pass=single_pass,
+            bash_path=bash_path,
         )
         gov.acquire()
         try:
@@ -476,7 +529,12 @@ def main():
         backend, runtime_backend_hash = resolve_backend_script(a.backend_script)
     except RuntimeError as e:
         sys.exit("FAIL: %s" % e)
-    bind_task_identities(all_tasks, backend_hash=runtime_backend_hash)
+    try:
+        runtime_template_hash = template_hash_for_backend(backend)
+        bash_path = None if str(backend).lower().endswith(".py") else resolve_bash_path()
+    except RuntimeError as e:
+        sys.exit("FAIL: %s" % e)
+    bind_task_identities(all_tasks, backend_hash=runtime_backend_hash, template_hash=runtime_template_hash)
 
     if a.dry_run:
         todo = [t for t in all_tasks if not is_done(t, man, force=a.force)]
@@ -553,6 +611,7 @@ def main():
                     backend_timeout_sec,
                     a.backend_retries,
                     not a.allow_self_review,
+                    bash_path,
                 ): t
                 for t in todo
             }

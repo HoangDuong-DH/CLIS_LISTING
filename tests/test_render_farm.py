@@ -1,8 +1,11 @@
 import importlib.util
+import json
 import os
 import struct
+import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 
@@ -25,6 +28,33 @@ def png_bytes(width, height):
         + struct.pack(">II", width, height)
         + b"\x08\x02\x00\x00\x00"
         + b"\x00\x00\x00\x00"
+    )
+
+
+def write_pack(path, policy_hash=None, include_art_meta=False):
+    pack = {
+        "listing": "L1",
+        "blocks": [
+            {
+                "id": "01",
+                "aspect": "1:1",
+                "prompt": "prompt",
+                "source_images": [{"file": "a.png"}],
+            }
+        ],
+    }
+    if include_art_meta:
+        pack["art_direction_meta"] = {}
+        if policy_hash is not None:
+            pack["art_direction_meta"]["policy_hash"] = policy_hash
+    path.write_text(json.dumps(pack), encoding="utf-8")
+
+
+def write_backend(path, body='return "full prompt"'):
+    path.write_text(
+        "def build_full_prompt(prompt, image_names, size, single_pass=True):\n"
+        "    %s\n" % body,
+        encoding="utf-8",
     )
 
 
@@ -171,6 +201,137 @@ class RenderFarmTests(unittest.TestCase):
             with self.subTest(field=field):
                 changed = mod.build_task_identity(changed_task, **args)
                 self.assertNotEqual(base["task_identity_hash"], changed["task_identity_hash"])
+
+    def test_art_direction_policy_hash_is_extracted_and_invalidates_identity(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            out = root / "out"
+            raw.mkdir()
+            out.mkdir()
+            (raw / "a.png").write_bytes(b"raw")
+            pack = root / "pack_render_art.json"
+            write_pack(pack, policy_hash="policy-a", include_art_meta=True)
+
+            first = mod.tasks_from_pack(str(pack), str(raw), str(out))[0]
+            first_identity = mod.build_task_identity(first, "same-pack", "backend", "template", "model")
+
+            write_pack(pack, policy_hash="policy-b", include_art_meta=True)
+            second = mod.tasks_from_pack(str(pack), str(raw), str(out))[0]
+            second_identity = mod.build_task_identity(second, "same-pack", "backend", "template", "model")
+
+            self.assertEqual("policy-a", first["policy_hash"])
+            self.assertEqual("policy-b", second["policy_hash"])
+            self.assertNotEqual(first_identity["task_identity_hash"], second_identity["task_identity_hash"])
+
+    def test_art_direction_meta_without_valid_policy_hash_fails_closed(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            out = root / "out"
+            raw.mkdir()
+            out.mkdir()
+            (raw / "a.png").write_bytes(b"raw")
+            pack = root / "pack_render_art.json"
+
+            write_pack(pack, include_art_meta=True)
+            with self.assertRaises(RuntimeError):
+                mod.tasks_from_pack(str(pack), str(raw), str(out))
+
+            data = json.loads(pack.read_text(encoding="utf-8"))
+            data["art_direction_meta"]["policy_hash"] = ""
+            pack.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                mod.tasks_from_pack(str(pack), str(raw), str(out))
+
+    def test_unresolved_pack_without_art_direction_meta_uses_explicit_none_policy(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            out = root / "out"
+            raw.mkdir()
+            out.mkdir()
+            (raw / "a.png").write_bytes(b"raw")
+            pack = root / "pack_render.json"
+            write_pack(pack)
+
+            task = mod.tasks_from_pack(str(pack), str(raw), str(out))[0]
+
+            self.assertEqual("none", task["policy_hash"])
+
+    def test_template_hash_for_python_backend_tracks_build_full_prompt_body(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            first = Path(td) / "backend_a.py"
+            second = Path(td) / "backend_b.py"
+            write_backend(first, 'return "one"')
+            write_backend(second, 'return "two"')
+
+            self.assertNotEqual(mod.template_hash_for_backend(first), mod.template_hash_for_backend(second))
+
+    def test_template_hash_for_python_backend_missing_build_full_prompt_fails_closed(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            backend = Path(td) / "backend.py"
+            backend.write_text("def other():\n    return 'x'\n", encoding="utf-8")
+
+            with self.assertRaises(RuntimeError):
+                mod.template_hash_for_backend(backend)
+
+    def test_dry_run_binds_non_none_template_hash_into_manifest_identity(self):
+        mod = load_render_farm()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "raw"
+            out = root / "out"
+            raw.mkdir()
+            out.mkdir()
+            (raw / "a.png").write_bytes(b"raw")
+            pack = root / "pack_render.json"
+            manifest = root / "manifest.json"
+            backend = root / "backend.py"
+            write_pack(pack)
+            write_backend(backend)
+
+            argv = [
+                "render_farm.py",
+                "--pack",
+                str(pack),
+                "--src",
+                str(raw),
+                "--out",
+                str(out),
+                "--backend-script",
+                str(backend),
+                "--manifest",
+                str(manifest),
+                "--dry-run",
+            ]
+            with mock.patch.object(sys, "argv", argv):
+                mod.main()
+
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            rec = next(iter(data["tasks"].values()))
+            self.assertNotEqual("none", rec["identity"]["template_hash"])
+
+    def test_build_backend_cmd_uses_resolved_bash_for_legacy_shell_backend_on_windows_paths(self):
+        mod = load_render_farm()
+        task = {
+            "prompt": "prompt",
+            "output_path": r"D:\listing out\out.png",
+            "size": "1024x1024",
+            "files": [r"D:\listing raw\a.png"],
+        }
+
+        cmd = mod.build_backend_cmd(task, r"D:\tools\legacy-wrapper", "--input", bash_path=r"C:\Program Files\Git\bin\bash.exe")
+
+        self.assertEqual(r"C:\Program Files\Git\bin\bash.exe", cmd[0])
+        self.assertEqual("/d/tools/legacy-wrapper", cmd[1])
+        self.assertEqual("/d/listing out/out.png", cmd[3])
+        self.assertIn("/d/listing raw/a.png", cmd)
 
     def test_corrupt_or_replaced_output_invalidates_resume(self):
         mod = load_render_farm()
