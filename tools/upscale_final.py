@@ -65,7 +65,7 @@ def _path_allowed(path, allowed_roots):
     return any(_inside(path, root) for root in allowed_roots)
 
 
-def _resolve_manifest_pack_path(raw_pack_path, listing_dir, manifest_dir, allowed_roots):
+def _resolve_manifest_pack_path(raw_pack_path, listing_dir, allowed_roots, field):
     raw = Path(raw_pack_path)
     candidates = []
     if raw.is_absolute():
@@ -73,83 +73,113 @@ def _resolve_manifest_pack_path(raw_pack_path, listing_dir, manifest_dir, allowe
     else:
         candidates.append(Path(listing_dir) / raw)
         candidates.append(Path.cwd() / raw)
-        candidates.append(Path(manifest_dir) / raw)
     for candidate in candidates:
         resolved = candidate.resolve()
         if resolved.exists():
             if not _path_allowed(resolved, allowed_roots):
-                raise ValueError("manifest pack_path escapes allowed roots: %s" % resolved)
+                raise ValueError("manifest pack_path escapes listing_dir for %s: %s" % (field, resolved))
             return resolved
     resolved = candidates[0].resolve()
     if not _path_allowed(resolved, allowed_roots):
-        raise ValueError("manifest pack_path escapes allowed roots: %s" % resolved)
+        raise ValueError("manifest pack_path escapes listing_dir for %s: %s" % (field, resolved))
+    if not resolved.is_file():
+        raise ValueError("manifest pack_path missing for %s: %s" % (field, resolved))
     return resolved
 
 
-def _declared_paths(raw_paths, listing_dir, manifest_dir, allowed_roots):
-    paths = []
-    for raw in raw_paths:
-        if raw:
-            paths.append(_resolve_manifest_pack_path(raw, listing_dir, manifest_dir, allowed_roots))
-    return paths
+def _pack_hash_for_decl(decl):
+    try:
+        return json_content_hash(decl["path"])
+    except Exception as e:
+        raise ValueError("manifest pack content error for %s %s: %s" % (decl["field"], decl["path"], e))
 
 
-def _single_declared_path(paths, label):
-    if not paths:
-        return None
-    first = paths[0]
-    if any(path != first for path in paths[1:]):
-        if label == "pack_path":
-            raise ValueError("manifest pack_path disagreement")
-        raise ValueError("ambiguous manifest %s declarations" % label)
-    return first
+def _validate_tier_content(decls):
+    first = None
+    for decl in decls:
+        decl["content_hash"] = _pack_hash_for_decl(decl)
+        if first is None:
+            first = decl
+        elif decl["content_hash"] != first["content_hash"]:
+            raise ValueError(
+                "manifest pack content disagreement: %s %s vs %s %s"
+                % (first["field"], first["path"], decl["field"], decl["path"])
+            )
 
 
-def _pack_paths_from_manifest(manifest, listing_dir, manifest_dir, allowed_roots):
+def _collect_manifest_pack_declarations(manifest, listing_dir, allowed_roots):
+    decls = []
+    run = manifest.get("run") if isinstance(manifest.get("run"), dict) else {}
+    for field in ("pack_snapshot_path", "pack_snapshot"):
+        if run.get(field):
+            decls.append(
+                {
+                    "tier": 0,
+                    "field": "run.%s" % field,
+                    "path": _resolve_manifest_pack_path(run[field], listing_dir, allowed_roots, "run.%s" % field),
+                }
+            )
+    if run.get("pack_path"):
+        decls.append(
+            {
+                "tier": 1,
+                "field": "run.pack_path",
+                "path": _resolve_manifest_pack_path(run["pack_path"], listing_dir, allowed_roots, "run.pack_path"),
+            }
+        )
     tasks = manifest.get("tasks", {})
     records = tasks.values() if isinstance(tasks, dict) else tasks
-    paths = []
-    for rec in records:
+    if isinstance(tasks, dict):
+        iterable = tasks.items()
+    else:
+        iterable = [(str(index), rec) for index, rec in enumerate(records)]
+    for key, rec in iterable:
         if not isinstance(rec, dict) or not rec.get("pack_path"):
             continue
-        path = _resolve_manifest_pack_path(rec["pack_path"], listing_dir, manifest_dir, allowed_roots)
-        paths.append(path)
-    return paths
+        field = "tasks.%s.pack_path" % key
+        decls.append(
+            {
+                "tier": 2,
+                "field": field,
+                "path": _resolve_manifest_pack_path(rec["pack_path"], listing_dir, allowed_roots, field),
+            }
+        )
+    for tier in (0, 1, 2):
+        _validate_tier_content([decl for decl in decls if decl["tier"] == tier])
+    return decls
 
 
-def _validate_content_match(selected, task_path):
-    if selected and task_path and selected != task_path:
-        if json_content_hash(selected) != json_content_hash(task_path):
-            raise ValueError("manifest pack content disagreement: %s vs %s" % (selected, task_path))
+def _select_manifest_pack_declaration(decls):
+    if not decls:
+        return None
+    selected = sorted(decls, key=lambda decl: decl["tier"])[0]
+    selected_hash = selected.get("content_hash") or _pack_hash_for_decl(selected)
+    for decl in decls:
+        decl_hash = decl.get("content_hash") or _pack_hash_for_decl(decl)
+        if decl_hash != selected_hash:
+            raise ValueError(
+                "manifest pack content disagreement: selected %s %s vs %s %s"
+                % (selected["field"], selected["path"], decl["field"], decl["path"])
+            )
+    return selected
 
 
 def resolve_export_pack(listing_dir, manifest_path=None):
     listing_dir = Path(listing_dir).resolve()
     selected_manifest = Path(manifest_path).resolve() if manifest_path else listing_dir / "render_manifest.json"
-    allowed_roots = [listing_dir, selected_manifest.parent.resolve()]
+    if manifest_path and not _inside(selected_manifest, listing_dir):
+        raise ValueError("manifest path escapes listing_dir: %s" % selected_manifest)
+    allowed_roots = [listing_dir]
     if manifest_path or selected_manifest.exists():
         if not selected_manifest.is_file():
             raise FileNotFoundError("manifest not found: %s" % selected_manifest)
         manifest = load_json(selected_manifest)
-        run = manifest.get("run") if isinstance(manifest.get("run"), dict) else {}
-        snapshot_paths = _declared_paths(
-            [run.get("pack_snapshot_path"), run.get("pack_snapshot")],
-            listing_dir,
-            selected_manifest.parent,
-            allowed_roots,
+        selected = _select_manifest_pack_declaration(
+            _collect_manifest_pack_declarations(manifest, listing_dir, allowed_roots)
         )
-        snapshot_path = _single_declared_path(snapshot_paths, "pack_snapshot")
-        run_pack_path = _single_declared_path(
-            _declared_paths([run.get("pack_path")], listing_dir, selected_manifest.parent, allowed_roots),
-            "pack_path",
-        )
-        task_paths = _pack_paths_from_manifest(manifest, listing_dir, selected_manifest.parent, allowed_roots)
-        task_path = _single_declared_path(task_paths, "pack_path")
-        if not (snapshot_path or run_pack_path or task_path):
+        if not selected:
             raise ValueError("manifest has no task pack_path records: %s" % selected_manifest)
-        selected = snapshot_path or run_pack_path or task_path
-        _validate_content_match(selected, task_path)
-        return load_json(selected), selected
+        return load_json(selected["path"]), selected["path"]
 
     fallback = resolve_current_pack(listing_dir)
     return load_json(fallback), fallback

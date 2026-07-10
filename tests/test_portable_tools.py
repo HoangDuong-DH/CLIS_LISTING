@@ -258,7 +258,106 @@ class PortableToolsTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with self.assertRaisesRegex(ValueError, "ambiguous manifest pack_snapshot"):
+            with self.assertRaisesRegex(ValueError, "pack content disagreement.*run.pack_snapshot"):
+                mod.resolve_export_pack(listing_dir, manifest_path)
+
+    def test_manifest_snapshot_and_run_pack_path_content_mismatch_fails_closed(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            snapshot = listing_dir / "render_runs" / "r1" / "snapshot.json"
+            run_pack = listing_dir / "render_runs" / "r1" / "pack_render.json"
+            write_pack(snapshot, "snapshot")
+            write_pack(run_pack, "run")
+            manifest_path = listing_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps({"run": {"pack_snapshot_path": str(snapshot), "pack_path": str(run_pack)}, "tasks": {}}),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "pack content disagreement.*run.pack_path"):
+                mod.resolve_export_pack(listing_dir, manifest_path)
+
+    def test_manifest_snapshot_run_and_task_paths_identical_content_selects_snapshot(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            snapshot = listing_dir / "render_runs" / "r1" / "snapshot.json"
+            run_pack = listing_dir / "render_runs" / "r1" / "pack_render.json"
+            task_pack = listing_dir / "pack" / "pack_render.json"
+            data = write_pack(snapshot, "same")
+            write_pack(run_pack, "placeholder")
+            write_pack(task_pack, "placeholder")
+            run_pack.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            task_pack.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+            manifest_path = listing_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "run": {"pack_snapshot_path": str(snapshot), "pack_path": str(run_pack)},
+                        "tasks": {"L1_01_d1": {"pack_path": str(task_pack)}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            pack, path = mod.resolve_export_pack(listing_dir, manifest_path)
+
+            self.assertEqual(snapshot.resolve(), path.resolve())
+            self.assertEqual("same", pack["blocks"][0]["id"])
+
+    def test_manifest_two_snapshot_aliases_identical_content_selects_snapshot_path(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            first = listing_dir / "render_runs" / "r1" / "snapshot_a.json"
+            second = listing_dir / "render_runs" / "r1" / "snapshot_b.json"
+            data = write_pack(first, "same")
+            second.parent.mkdir(parents=True, exist_ok=True)
+            second.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            manifest_path = listing_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps({"run": {"pack_snapshot_path": str(first), "pack_snapshot": str(second)}, "tasks": {}}),
+                encoding="utf-8",
+            )
+
+            pack, path = mod.resolve_export_pack(listing_dir, manifest_path)
+
+            self.assertEqual(first.resolve(), path.resolve())
+            self.assertEqual("same", pack["blocks"][0]["id"])
+
+    def test_manifest_two_snapshot_aliases_mismatch_fails_closed(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            listing_dir = Path(td) / "listing"
+            first = listing_dir / "render_runs" / "r1" / "snapshot_a.json"
+            second = listing_dir / "render_runs" / "r1" / "snapshot_b.json"
+            write_pack(first, "a")
+            write_pack(second, "b")
+            manifest_path = listing_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps({"run": {"pack_snapshot_path": str(first), "pack_snapshot": str(second)}, "tasks": {}}),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "pack content disagreement.*run.pack_snapshot"):
+                mod.resolve_export_pack(listing_dir, manifest_path)
+
+    def test_explicit_manifest_outside_listing_is_rejected_even_when_pack_exists_beside_it(self):
+        mod = load_tool("tools/upscale_final.py")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            listing_dir = root / "listing"
+            external_dir = root / "external"
+            external_pack = external_dir / "pack_render.json"
+            write_pack(external_pack, "external")
+            manifest_path = external_dir / "render_manifest.json"
+            manifest_path.write_text(
+                json.dumps({"run": {"pack_path": str(external_pack)}, "tasks": {}}),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "manifest path escapes listing_dir"):
                 mod.resolve_export_pack(listing_dir, manifest_path)
 
     def test_manifest_pack_disagreement_fails_closed(self):
@@ -268,8 +367,8 @@ class PortableToolsTests(unittest.TestCase):
             first = listing_dir / "render_runs" / "r1" / "pack_a.json"
             second = listing_dir / "render_runs" / "r1" / "pack_b.json"
             first.parent.mkdir(parents=True)
-            first.write_text(json.dumps({"blocks": []}), encoding="utf-8")
-            second.write_text(json.dumps({"blocks": []}), encoding="utf-8")
+            first.write_text(json.dumps({"blocks": [{"id": "a"}]}), encoding="utf-8")
+            second.write_text(json.dumps({"blocks": [{"id": "b"}]}), encoding="utf-8")
             manifest_path = listing_dir / "render_manifest.json"
             manifest_path.write_text(
                 json.dumps(
@@ -283,7 +382,7 @@ class PortableToolsTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with self.assertRaisesRegex(ValueError, "manifest pack_path disagreement"):
+            with self.assertRaisesRegex(ValueError, "pack content disagreement.*tasks.L1_02_d1.pack_path"):
                 mod.resolve_export_pack(listing_dir, manifest_path)
 
     def test_upscale_preflight_blocks_non_square_classification_without_writes(self):
